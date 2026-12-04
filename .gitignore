@@ -99,3 +99,4 @@ a.out
 *.out
 /graphify-out
 app/release/*
+*docs/
