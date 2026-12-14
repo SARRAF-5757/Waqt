@@ -17,6 +17,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import io.github.sarraf5757.waqt.location.LocationHelper
 import io.github.sarraf5757.waqt.notifications.NotificationScheduler
 import io.github.sarraf5757.waqt.ui.navigation.AppNavigation
+import io.github.sarraf5757.waqt.ui.theme.CustomFont
 import io.github.sarraf5757.waqt.ui.theme.THEME_KEY_DYNAMIC
 import io.github.sarraf5757.waqt.ui.theme.WaqtTheme
 import io.github.sarraf5757.waqt.ui.viewmodels.HomeViewModel
@@ -50,9 +51,10 @@ class MainActivity : ComponentActivity() {
             // collectAsState() turns the StateFlow into Compose state: this block re-runs when prefs change
             val prefs = settingsViewModel.prefs.collectAsState().value
             val themeKey = if (prefs == null) THEME_KEY_DYNAMIC else prefs.themeColor
+            val fontFile = if (prefs == null) null else CustomFont.fileFor(this, prefs.fontFile)
             val oneHandMode = if (prefs == null) false else prefs.oneHandMode
 
-            WaqtTheme(themeKey = themeKey) {
+            WaqtTheme(themeKey = themeKey, fontFile = fontFile) {
                 AppNavigation(
                     homeViewModel = homeViewModel,
                     streakViewModel = streakViewModel,

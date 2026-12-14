@@ -12,9 +12,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import com.materialkolor.PaletteStyle
 import com.materialkolor.rememberDynamicColorScheme
+import java.io.File
 
 /** Stored theme key meaning "follow the wallpaper" (Material You) */
 const val THEME_KEY_DYNAMIC = "dynamic"
@@ -36,11 +38,16 @@ fun <T> effectsTween(): FiniteAnimationSpec<T> {
     return tween(durationMillis = 250)
 }
 
-/** Applies the color scheme for the stored theme key with the default Material 3 type scale */
+/**
+ * Applies the color scheme for the stored theme key and, when `fontFile` is set,
+ * the user's own font for every text role. The font file is loaded once per path
+ * (`remember`) and silently ignored if it cannot be read.
+ */
 @Composable
 fun WaqtTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     themeKey: String = THEME_KEY_DYNAMIC,
+    fontFile: File? = null,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -56,8 +63,13 @@ fun WaqtTheme(
         )
     }
 
+    val fontFamily = remember(fontFile?.absolutePath) {
+        if (fontFile == null) null else CustomFont.loadFontFamily(fontFile)
+    }
+
     MaterialTheme(
         colorScheme = colorScheme,
+        typography = typographyWithFont(fontFamily),
         content = content,
     )
 }

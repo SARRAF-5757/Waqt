@@ -24,6 +24,7 @@ namespace Defaults {
     constexpr int MAGHRIB_END_CUSTOM_MINUTES = 90;
     constexpr const char* ISHA_END_MODE = "ISLAMIC_MIDNIGHT";
     constexpr bool ONE_HAND_MODE = false;
+    constexpr const char* FONT_FILE = "";
 }
 
 /** Reads a value or the default when the key is missing */
@@ -131,6 +132,7 @@ PreferenceSettings Database::getPreferences() {
     prefs.maghribEndCustomMinutes = parseIntOr(valueOr(raw, PrefKey::MAGHRIB_END_CUSTOM_MINUTES, ""), Defaults::MAGHRIB_END_CUSTOM_MINUTES);
     prefs.ishaEndMode = PrayerCalculator::parseIshaEndMode(valueOr(raw, PrefKey::ISHA_END_MODE, Defaults::ISHA_END_MODE));
     prefs.oneHandMode = valueOr(raw, PrefKey::ONE_HAND_MODE, Defaults::ONE_HAND_MODE ? "true" : "false") == "true";
+    prefs.fontFile = valueOr(raw, PrefKey::FONT_FILE, Defaults::FONT_FILE);
     return prefs;
 }
 

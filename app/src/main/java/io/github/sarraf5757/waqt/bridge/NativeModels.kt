@@ -45,6 +45,8 @@ class NativeModels {
         val maghribEndCustomMinutes: Int,
         val ishaEndMode: String,
         val oneHandMode: Boolean,
+        /** File name inside the app's fonts directory; empty means the system font */
+        val fontFile: String,
     )
 
     /**

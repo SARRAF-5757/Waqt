@@ -1,4 +1,4 @@
-// State for the Settings screen: preferences, option previews, and backup/restore
+// State for the Settings screen: preferences, option previews, custom font, and backup/restore
 
 package io.github.sarraf5757.waqt.ui.viewmodels
 
@@ -10,6 +10,7 @@ import io.github.sarraf5757.waqt.R
 import io.github.sarraf5757.waqt.bridge.NativeModels
 import io.github.sarraf5757.waqt.bridge.WaqtNativeBridge
 import io.github.sarraf5757.waqt.ui.PrayerFormat
+import io.github.sarraf5757.waqt.ui.theme.CustomFont
 import io.github.sarraf5757.waqt.ui.theme.LEGACY_THEME_KEY_DYNAMIC
 import io.github.sarraf5757.waqt.ui.theme.THEME_KEY_DYNAMIC
 import kotlinx.coroutines.Dispatchers
@@ -120,6 +121,27 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun updateOneHandMode(enabled: Boolean) {
         write("oneHandMode", enabled.toString())
+    }
+
+    /** Copies the picked font file into app storage and makes it the app font */
+    fun importFont(uri: Uri) {
+        viewModelScope.launch {
+            val storedName = withContext(Dispatchers.IO) { CustomFont.importFromUri(getApplication<Application>(), uri) }
+            if (storedName == null) {
+                postMessage(R.string.font_invalid, isError = true)
+            } else {
+                withContext(Dispatchers.IO) { WaqtNativeBridge.updatePreference("fontFile", storedName) }
+                postMessage(R.string.font_applied)
+            }
+        }
+    }
+
+    /** Back to the system font; deletes the imported file */
+    fun clearFont() {
+        viewModelScope.launch(Dispatchers.IO) {
+            CustomFont.deleteAll(getApplication<Application>())
+            WaqtNativeBridge.updatePreference("fontFile", "")
+        }
     }
 
     /** Wipes history only; settings are kept */

@@ -253,6 +253,12 @@ void testPreferenceParsingIsSafe() {
     engine.updatePreference(PrefKey::END_TIME_OFFSET, "30");
     CHECK_EQ(engine.getPreferences().endTimeOffset, 30);
 
+    // The font file name is stored verbatim; empty means "system font"
+    CHECK(engine.getPreferences().fontFile.empty());
+    engine.updatePreference(PrefKey::FONT_FILE, "Inter-Regular.ttf");
+    CHECK_EQ(engine.getPreferences().fontFile, std::string("Inter-Regular.ttf"));
+    engine.updatePreference(PrefKey::FONT_FILE, "");
+    CHECK(engine.getPreferences().fontFile.empty());
 }
 
 void testBackupRoundTrip() {

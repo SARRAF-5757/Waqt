@@ -66,6 +66,12 @@
     <string name="theme_color_label">Accent color</string>
     <string name="one_hand_mode_label">One-hand mode</string>
     <string name="one_hand_mode_desc">Moves controls to the bottom of the screen</string>
+    <string name="font_label">App font</string>
+    <string name="font_system_default">System default</string>
+    <string name="font_desc">Tap to pick a .ttf or .otf file</string>
+    <string name="font_clear_desc">Use the system font</string>
+    <string name="font_applied">Font applied</string>
+    <string name="font_invalid">That file is not a usable font</string>
     <string name="preview_asr_begins">Asr begins %1$s</string>
     <string name="preview_fajr_isha">Fajr %1$s · Isha %2$s</string>
     <string name="material_you">Material You</string>

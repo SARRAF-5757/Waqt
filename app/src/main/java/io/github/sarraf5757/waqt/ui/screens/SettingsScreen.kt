@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -83,6 +84,7 @@ import io.github.sarraf5757.waqt.bridge.NativeModels
 import io.github.sarraf5757.waqt.ui.OptionLabel
 import io.github.sarraf5757.waqt.ui.PrayerFormat
 import io.github.sarraf5757.waqt.ui.components.ScreenTitle
+import io.github.sarraf5757.waqt.ui.theme.CustomFont
 import io.github.sarraf5757.waqt.ui.theme.THEME_ACCENT_OPTIONS
 import io.github.sarraf5757.waqt.ui.theme.THEME_KEY_DYNAMIC
 import io.github.sarraf5757.waqt.ui.theme.WaqtTheme
@@ -117,8 +119,11 @@ fun SettingsScreen(viewModel: SettingsViewModel, contentPadding: PaddingValues, 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.prepareRestore(uri)
     }
+    val fontLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.importFont(uri)
+    }
 
-    // One-shot toast for export/restore results, with a success or failure haptic
+    // One-shot toast for export/restore/font results, with a success or failure haptic
     LaunchedEffect(userMessage) {
         if (userMessage != null) {
             haptics.performHapticFeedback(if (userMessageIsError) HapticFeedbackType.Reject else HapticFeedbackType.Confirm)
@@ -143,6 +148,10 @@ fun SettingsScreen(viewModel: SettingsViewModel, contentPadding: PaddingValues, 
         onUpdateShowEndTime = viewModel::updateShowEndTime,
         onUpdateThemeColor = viewModel::updateThemeColor,
         onUpdateOneHandMode = viewModel::updateOneHandMode,
+        // File managers disagree on font MIME types (font/ttf, application/x-font-ttf, octet-stream),
+        // so show every file and let importFont() reject anything that is not a real font.
+        onPickFont = { fontLauncher.launch(arrayOf("*/*")) },
+        onClearFont = viewModel::clearFont,
         onDeleteAllHistory = viewModel::deleteAllHistory,
         onExportBackup = { exportLauncher.launch("waqt_backup_" + LocalDate.now() + ".json") },
         onRestoreBackup = { importLauncher.launch(arrayOf("application/json", "*/*")) },
@@ -183,6 +192,8 @@ fun SettingsScreenContent(
     onUpdateShowEndTime: (Boolean) -> Unit,
     onUpdateThemeColor: (String) -> Unit,
     onUpdateOneHandMode: (Boolean) -> Unit,
+    onPickFont: () -> Unit,
+    onClearFont: () -> Unit,
     onDeleteAllHistory: () -> Unit,
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
@@ -216,6 +227,8 @@ fun SettingsScreenContent(
         if (fajr == null || isha == null) return null
         return context.getString(R.string.preview_fajr_isha, fajr, isha)
     }
+
+    val hasCustomFont = settings.fontFile.isNotEmpty()
 
     Column(
         modifier = Modifier
@@ -333,6 +346,36 @@ fun SettingsScreenContent(
                 },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 modifier = Modifier.clickable { onUpdateOneHandMode(!settings.oneHandMode) },
+            )
+            SettingsDivider()
+            // App font: tap to pick a .ttf/.otf file; the X returns to the system font.
+            // The row itself is rendered in the chosen font, so it doubles as the preview.
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.font_label)) },
+                supportingContent = {
+                    if (hasCustomFont) {
+                        Text(CustomFont.displayName(settings.fontFile), color = MaterialTheme.colorScheme.primary)
+                    } else {
+                        Column {
+                            Text(stringResource(R.string.font_system_default), color = MaterialTheme.colorScheme.primary)
+                            Text(stringResource(R.string.font_desc), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                },
+                trailingContent = {
+                    if (hasCustomFont) {
+                        IconButton(onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.ToggleOff)
+                            onClearFont()
+                        }) {
+                            Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.font_clear_desc))
+                        }
+                    } else {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                    }
+                },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable(onClick = onPickFont),
             )
             SettingsDivider()
             // Accent color: Material You first, then the presets
@@ -685,6 +728,7 @@ fun SettingsScreenPreview() {
         maghribEndCustomMinutes = 90,
         ishaEndMode = "ISLAMIC_MIDNIGHT",
         oneHandMode = false,
+        fontFile = "1731650000000-Inter.ttf",
     )
     WaqtTheme(themeKey = "#34C759") {
         Surface(color = MaterialTheme.colorScheme.background) {
@@ -702,6 +746,8 @@ fun SettingsScreenPreview() {
                 onUpdateShowEndTime = {},
                 onUpdateThemeColor = {},
                 onUpdateOneHandMode = {},
+                onPickFont = {},
+                onClearFont = {},
                 onDeleteAllHistory = {},
                 onExportBackup = {},
                 onRestoreBackup = {},

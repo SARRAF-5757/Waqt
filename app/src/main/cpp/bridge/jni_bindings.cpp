@@ -103,7 +103,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
     ok &= cacheModel(env, "UIPrayerItem", "(Ljava/lang/String;JJZZ)V", g_cache.prayerItemClass, g_cache.prayerItemCons);
     ok &= cacheModel(env, "HomeState", "(Ljava/lang/String;Ljava/util/List;ZZI)V", g_cache.homeStateClass, g_cache.homeStateCons);
     ok &= cacheModel(env, "PreferenceSettings",
-                     "(ZZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;IDDZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Z)V",
+                     "(ZZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;IDDZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;ZLjava/lang/String;)V",
                      g_cache.prefsSettingsClass, g_cache.prefsSettingsCons);
     ok &= cacheModel(env, "StreakGridData", "(ILjava/util/List;)V", g_cache.streakGridDataClass, g_cache.streakGridDataCons);
     ok &= cacheModel(env, "PrayerStreak", "(Ljava/lang/String;[Z[Z)V", g_cache.prayerStreakClass, g_cache.prayerStreakCons);
@@ -187,6 +187,7 @@ Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeGetPreferences(JNIE
     jstring granularity = env->NewStringUTF(prefs.historyGranularity.c_str());
     jstring maghribMode = env->NewStringUTF(waqt::PrayerCalculator::maghribEndModeKey(prefs.maghribEndMode));
     jstring ishaMode = env->NewStringUTF(waqt::PrayerCalculator::ishaEndModeKey(prefs.ishaEndMode));
+    jstring fontFile = env->NewStringUTF(prefs.fontFile.c_str());
 
     jobject result = env->NewObject(
         g_cache.prefsSettingsClass, g_cache.prefsSettingsCons,
@@ -198,10 +199,11 @@ Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeGetPreferences(JNIE
         prefs.hasLocation ? JNI_TRUE : JNI_FALSE,
         majorView, granularity,
         maghribMode, static_cast<jint>(prefs.maghribEndCustomMinutes), ishaMode,
-        prefs.oneHandMode ? JNI_TRUE : JNI_FALSE
+        prefs.oneHandMode ? JNI_TRUE : JNI_FALSE,
+        fontFile
     );
 
-    for (jstring s : {method, madhab, theme, majorView, granularity, maghribMode, ishaMode}) env->DeleteLocalRef(s);
+    for (jstring s : {method, madhab, theme, majorView, granularity, maghribMode, ishaMode, fontFile}) env->DeleteLocalRef(s);
     return result;
 }
 
