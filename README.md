@@ -37,6 +37,7 @@ If you said yes to any of these questions, you might want to give Waqt a shot.
 
 - [x] Track daily prayer completion with a GitHub contribution graph style streak grid
 - [x] Material You dynamic theming and custom color selection
+- [x] Custom app font from any .ttf/.otf file
 - [x] _Waqt_ and location-based prayer notifications
 - [x] _Waqt_ expiration notifications
 - [x] Customizable calculation methods
@@ -46,7 +47,7 @@ If you said yes to any of these questions, you might want to give Waqt a shot.
 - [x] Ability to look at older history data
 - [ ] Ability to navigate back to & edit older dates in the home screen
 - [x] Custom reminder & "custom reminder offset until prayer time expires" option in settings
-- [ ] Haptics
+- [x] Haptics
 - [x] Backup/Restore data functionality
 - [ ] Ability to keep track of prayer data for as long or delete until a specific date
 - [x] Delete data button
