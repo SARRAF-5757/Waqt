@@ -1,13 +1,15 @@
-// JNI bridge between Kotlin and the C++ Waqt engine
+// JNI bridge between Kotlin and the C++ Waqt engine: marshals data only, no business logic
 
 #include <jni.h>
+#include "../core/PrayerCalculator.hpp"
 #include "../core/WaqtEngine.hpp"
-#include "../core/FajrShiftDate.hpp"
 #include <string>
 #include <vector>
 
-// Global cache for JNI class and method IDs
-struct {
+namespace {
+
+/** Cached class and constructor handles, resolved once in JNI_OnLoad */
+struct JniCache {
     jclass prayerItemClass;
     jmethodID prayerItemCons;
     jclass homeStateClass;
@@ -24,8 +26,8 @@ struct {
     jmethodID historyStatsDataCons;
     jclass notificationIntentClass;
     jmethodID notificationIntentCons;
-    jclass endOptionPreviewsClass;
-    jmethodID endOptionPreviewsCons;
+    jclass optionPreviewsClass;
+    jmethodID optionPreviewsCons;
     jclass prayerHistoryRecordClass;
     jmethodID prayerHistoryRecordCons;
     jclass arrayListClass;
@@ -33,96 +35,91 @@ struct {
     jmethodID arrayListAdd;
 } g_cache;
 
-static jobject createArrayList(JNIEnv* env, jint capacity) {
+constexpr const char* MODELS_PREFIX = "io/github/sarraf5757/waqt/bridge/NativeModels$";
+
+/** Copies a Java string into a std::string (empty when null) */
+std::string toStdString(JNIEnv* env, jstring value) {
+    if (!value) return "";
+    const char* chars = env->GetStringUTFChars(value, nullptr);
+    std::string result(chars ? chars : "");
+    if (chars) env->ReleaseStringUTFChars(value, chars);
+    return result;
+}
+
+jobject newArrayList(JNIEnv* env, jint capacity) {
     return env->NewObject(g_cache.arrayListClass, g_cache.arrayListCons, capacity);
 }
 
-static void addToArrayList(JNIEnv* env, jobject list, jobject item) {
+/** Adds an item to an ArrayList and releases the item's local reference */
+void addAndRelease(JNIEnv* env, jobject list, jobject item) {
     env->CallBooleanMethod(list, g_cache.arrayListAdd, item);
+    env->DeleteLocalRef(item);
 }
 
-extern "C" {    // to prevent name mangling
+/** Copies a vector<bool> into a new Java boolean[] */
+jbooleanArray toBooleanArray(JNIEnv* env, const std::vector<bool>& values) {
+    jbooleanArray array = env->NewBooleanArray(static_cast<jsize>(values.size()));
+    std::vector<jboolean> buffer(values.begin(), values.end());
+    env->SetBooleanArrayRegion(array, 0, static_cast<jsize>(buffer.size()), buffer.data());
+    return array;
+}
 
-JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
-    JNIEnv* env;
-    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
-        return JNI_ERR;
-    }
+/** Copies a fixed-size array of timestamps into a new Java long[] */
+template <size_t N>
+jlongArray toLongArray(JNIEnv* env, const std::array<int64_t, N>& values) {
+    jlongArray array = env->NewLongArray(static_cast<jsize>(N));
+    std::vector<jlong> buffer(values.begin(), values.end());
+    env->SetLongArrayRegion(array, 0, static_cast<jsize>(N), buffer.data());
+    return array;
+}
 
-    auto cacheClass = [&](const char* name, jclass& outCls, jmethodID& outCons, const char* sig) {
-        jclass local = env->FindClass(name);
-        outCons = env->GetMethodID(local, "<init>", sig);
-        outCls = (jclass)env->NewGlobalRef(local);
-        env->DeleteLocalRef(local);
-    };
+/** Resolves a NativeModels inner class and its constructor; returns false if missing */
+bool cacheModel(JNIEnv* env, const char* simpleName, const char* signature, jclass& outClass, jmethodID& outCons) {
+    std::string name = std::string(MODELS_PREFIX) + simpleName;
+    jclass local = env->FindClass(name.c_str());
+    if (!local) return false;
+    outCons = env->GetMethodID(local, "<init>", signature);
+    outClass = static_cast<jclass>(env->NewGlobalRef(local));
+    env->DeleteLocalRef(local);
+    return outCons != nullptr;
+}
+
+} // namespace
+
+extern "C" {
+
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
+    JNIEnv* env = nullptr;
+    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
 
     jclass arrayListLocal = env->FindClass("java/util/ArrayList");
-    g_cache.arrayListClass = (jclass)env->NewGlobalRef(arrayListLocal);
+    if (!arrayListLocal) return JNI_ERR;
+    g_cache.arrayListClass = static_cast<jclass>(env->NewGlobalRef(arrayListLocal));
     g_cache.arrayListCons = env->GetMethodID(g_cache.arrayListClass, "<init>", "(I)V");
     g_cache.arrayListAdd = env->GetMethodID(g_cache.arrayListClass, "add", "(Ljava/lang/Object;)Z");
     env->DeleteLocalRef(arrayListLocal);
 
-    cacheClass("io/github/sarraf5757/waqt/bridge/NativeModels$UIPrayerItem",
-               g_cache.prayerItemClass, g_cache.prayerItemCons,
-               "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJZZ)V");
+    bool ok = true;
+    ok &= cacheModel(env, "UIPrayerItem", "(Ljava/lang/String;JJZZ)V", g_cache.prayerItemClass, g_cache.prayerItemCons);
+    ok &= cacheModel(env, "HomeState", "(Ljava/lang/String;Ljava/util/List;ZZI)V", g_cache.homeStateClass, g_cache.homeStateCons);
+    ok &= cacheModel(env, "PreferenceSettings",
+                     "(ZZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;IDDZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Z)V",
+                     g_cache.prefsSettingsClass, g_cache.prefsSettingsCons);
+    ok &= cacheModel(env, "StreakGridData", "(ILjava/util/List;)V", g_cache.streakGridDataClass, g_cache.streakGridDataCons);
+    ok &= cacheModel(env, "PrayerStreak", "(Ljava/lang/String;[Z[Z)V", g_cache.prayerStreakClass, g_cache.prayerStreakCons);
+    ok &= cacheModel(env, "PrayerStats", "(Ljava/lang/String;III)V", g_cache.prayerStatsClass, g_cache.prayerStatsCons);
+    ok &= cacheModel(env, "HistoryStatsData", "(ILjava/util/List;)V", g_cache.historyStatsDataClass, g_cache.historyStatsDataCons);
+    ok &= cacheModel(env, "NotificationIntent", "(Ljava/lang/String;ZIJLjava/lang/String;)V", g_cache.notificationIntentClass, g_cache.notificationIntentCons);
+    ok &= cacheModel(env, "OptionPreviews", "([J[J[J[J[J)V", g_cache.optionPreviewsClass, g_cache.optionPreviewsCons);
+    ok &= cacheModel(env, "PrayerHistoryRecord", "(Ljava/lang/String;Ljava/lang/String;ZZ)V", g_cache.prayerHistoryRecordClass, g_cache.prayerHistoryRecordCons);
 
-    cacheClass("io/github/sarraf5757/waqt/bridge/NativeModels$HomeState",
-               g_cache.homeStateClass, g_cache.homeStateCons,
-               "(Ljava/lang/String;Ljava/util/List;ZZ)V");
-
-    cacheClass("io/github/sarraf5757/waqt/bridge/NativeModels$PreferenceSettings",
-               g_cache.prefsSettingsClass, g_cache.prefsSettingsCons,
-               "(ZZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;IDDZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;DILjava/lang/String;)V");
-
-    cacheClass("io/github/sarraf5757/waqt/bridge/NativeModels$StreakGridData",
-               g_cache.streakGridDataClass, g_cache.streakGridDataCons,
-               "(ILjava/util/List;)V");
-
-    cacheClass("io/github/sarraf5757/waqt/bridge/NativeModels$PrayerStreak",
-               g_cache.prayerStreakClass, g_cache.prayerStreakCons,
-               "(Ljava/lang/String;[Z[Z)V");
-
-    cacheClass("io/github/sarraf5757/waqt/bridge/NativeModels$PrayerStats",
-               g_cache.prayerStatsClass, g_cache.prayerStatsCons,
-               "(Ljava/lang/String;III)V");
-
-    cacheClass("io/github/sarraf5757/waqt/bridge/NativeModels$HistoryStatsData",
-               g_cache.historyStatsDataClass, g_cache.historyStatsDataCons,
-               "(ILjava/util/List;)V");
-
-    cacheClass("io/github/sarraf5757/waqt/bridge/NativeModels$NotificationIntent",
-               g_cache.notificationIntentClass, g_cache.notificationIntentCons,
-               "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V");
-
-    cacheClass("io/github/sarraf5757/waqt/bridge/NativeModels$EndOptionPreviews",
-               g_cache.endOptionPreviewsClass, g_cache.endOptionPreviewsCons,
-               "(Ljava/util/List;Ljava/util/List;)V");
-
-    cacheClass("io/github/sarraf5757/waqt/bridge/NativeModels$PrayerHistoryRecord",
-               g_cache.prayerHistoryRecordClass, g_cache.prayerHistoryRecordCons,
-               "(Ljava/lang/String;Ljava/lang/String;ZZ)V");
-
-    return JNI_VERSION_1_6;
+    return ok ? JNI_VERSION_1_6 : JNI_ERR;
 }
 
-/**
- * JNI FUNCTION NAMING CONVENTION:
- * Java_<PackageName>_<ClassName>_<MethodName>
- *
- * JNIEnv* env: The primary interface to the JVM (used for object allocation, etc.)
- * jobject thiz: The instance of the Kotlin object that called this function
- */
 JNIEXPORT jboolean JNICALL
 Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeInitialize(JNIEnv* env, jobject /*thiz*/, jstring dbPath) {
-    if (!dbPath)
-        return JNI_FALSE;
-
-    const char* pathStr = env->GetStringUTFChars(dbPath, nullptr);
-    std::string path(pathStr ? pathStr : "");
-    if (pathStr)
-        env->ReleaseStringUTFChars(dbPath, pathStr);
-
-    return waqt::WaqtEngine::getInstance().initialize(path) ? JNI_TRUE : JNI_FALSE;
+    if (!dbPath) return JNI_FALSE;
+    return waqt::WaqtEngine::getInstance().initialize(toStdString(env, dbPath)) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
@@ -130,366 +127,224 @@ Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeUpdateLocation(JNIE
     waqt::WaqtEngine::getInstance().setLocation(lat, lng);
 }
 
-/**
- * Reconstructs a Kotlin 'HomeState' data class using C++ data
- */
+/** Builds a Kotlin HomeState from the engine's UI state */
 JNIEXPORT jobject JNICALL
 Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeGetHomeState(JNIEnv* env, jobject /*thiz*/, jlong nowSec, jint dayOffset) {
-    auto uiState = waqt::WaqtEngine::getInstance().getUIHomeState(nowSec, dayOffset);
+    waqt::UIHomeState state = waqt::WaqtEngine::getInstance().getUIHomeState(nowSec, dayOffset);
 
-    // Create an ArrayList of objects to pass back to Kotlin
-    jobject prayersList = createArrayList(env, static_cast<jint>(uiState.prayers.size()));
-    for (size_t i = 0; i < uiState.prayers.size(); ++i) {
-        const auto& p = uiState.prayers[i];
-        jstring idStr = env->NewStringUTF(p.id.c_str());
-        jstring nameStr = env->NewStringUTF(p.name.c_str());
-        jstring startStr = env->NewStringUTF(p.startTimeStr.c_str());
-        jstring endStr = env->NewStringUTF(p.endTimeStr.c_str());
-
-        // Instantiate the Kotlin UIPrayerItem object using cached constructor
-        jobject itemObj = env->NewObject(
+    jobject prayers = newArrayList(env, waqt::PRAYER_COUNT);
+    for (const auto& item : state.prayers) {
+        jstring id = env->NewStringUTF(waqt::prayerId(item.prayer));
+        jobject prayerObj = env->NewObject(
             g_cache.prayerItemClass, g_cache.prayerItemCons,
-            idStr, nameStr, startStr, endStr,
-            static_cast<jlong>(p.startTime),
-            static_cast<jlong>(p.endTime),
-            p.isCompleted ? JNI_TRUE : JNI_FALSE,
-            p.isOnTime ? JNI_TRUE : JNI_FALSE
+            id,
+            static_cast<jlong>(item.window.start),
+            static_cast<jlong>(item.window.end),
+            item.status.completed ? JNI_TRUE : JNI_FALSE,
+            item.status.onTime ? JNI_TRUE : JNI_FALSE
         );
-        addToArrayList(env, prayersList, itemObj);
-
-        // cleanup of local references
-        env->DeleteLocalRef(idStr);
-        env->DeleteLocalRef(nameStr);
-        env->DeleteLocalRef(startStr);
-        env->DeleteLocalRef(endStr);
-        env->DeleteLocalRef(itemObj);
+        env->DeleteLocalRef(id);
+        addAndRelease(env, prayers, prayerObj);
     }
 
-    jstring dateKeyStr = env->NewStringUTF(uiState.dateKey.c_str());
-
-    // Construct the final HomeState object using cached values
+    jstring dateKey = env->NewStringUTF(state.dateKey.c_str());
     jobject result = env->NewObject(
         g_cache.homeStateClass, g_cache.homeStateCons,
-        dateKeyStr,
-        prayersList,
-        uiState.showStartTime ? JNI_TRUE : JNI_FALSE,
-        uiState.showEndTime ? JNI_TRUE : JNI_FALSE
+        dateKey, prayers,
+        state.showStartTime ? JNI_TRUE : JNI_FALSE,
+        state.showEndTime ? JNI_TRUE : JNI_FALSE,
+        static_cast<jint>(state.currentPrayerIndex)
     );
-
-    env->DeleteLocalRef(dateKeyStr);
-    env->DeleteLocalRef(prayersList);
+    env->DeleteLocalRef(dateKey);
+    env->DeleteLocalRef(prayers);
     return result;
 }
 
-/**
- * Persists a checkbox change to the C++ SQLite database
- */
 JNIEXPORT jboolean JNICALL
-Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeTogglePrayer(
-    JNIEnv* env, jobject /*thiz*/, jstring dateKey, jstring prayerId, jboolean completed, jboolean isOnTime
+Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeSetPrayerCompleted(
+    JNIEnv* env, jobject /*thiz*/, jstring dateKey, jstring prayerId, jboolean completed, jlong nowSec
 ) {
-    if (!dateKey || !prayerId)
-        return JNI_FALSE;
-    const char* dKeyStr = env->GetStringUTFChars(dateKey, nullptr);
-    const char* pIdStr = env->GetStringUTFChars(prayerId, nullptr);
-
-    bool res = waqt::WaqtEngine::getInstance().togglePrayerStatus(
-        dKeyStr ? dKeyStr : "",
-        pIdStr ? pIdStr : "",
-        completed == JNI_TRUE,
-        isOnTime == JNI_TRUE
-    );
-
-    if (dKeyStr)
-        env->ReleaseStringUTFChars(dateKey, dKeyStr);
-    if (pIdStr)
-        env->ReleaseStringUTFChars(prayerId, pIdStr);
-
-    return res ? JNI_TRUE : JNI_FALSE;
+    bool ok = waqt::WaqtEngine::getInstance().setPrayerCompleted(
+        toStdString(env, dateKey), toStdString(env, prayerId), completed == JNI_TRUE, nowSec);
+    return ok ? JNI_TRUE : JNI_FALSE;
 }
 
-/**
- * Retrieves the current user preference settings from the C++ database
- */
+JNIEXPORT jboolean JNICALL
+Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeMarkPrayerOnTime(JNIEnv* env, jobject /*thiz*/, jstring dateKey, jstring prayerId) {
+    bool ok = waqt::WaqtEngine::getInstance().markPrayerOnTime(toStdString(env, dateKey), toStdString(env, prayerId));
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+/** Builds a Kotlin PreferenceSettings; enums are sent as their storage keys */
 JNIEXPORT jobject JNICALL
 Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeGetPreferences(JNIEnv* env, jobject /*thiz*/) {
     waqt::PreferenceSettings prefs = waqt::WaqtEngine::getInstance().getPreferences();
 
-    jstring calcStr = env->NewStringUTF(prefs.calculationMethod.c_str());
-    jstring madhabStr = env->NewStringUTF(prefs.madhab.c_str());
-    jstring themeStr = env->NewStringUTF(prefs.themeColor.c_str());
-    jstring mvStr = env->NewStringUTF(prefs.historyMajorView.c_str());
-    jstring grStr = env->NewStringUTF(prefs.historyGranularity.c_str());
-    jstring maghribModeStr = env->NewStringUTF(prefs.maghribEndMode.c_str());
-    jstring ishaModeStr = env->NewStringUTF(prefs.ishaEndMode.c_str());
+    jstring method = env->NewStringUTF(waqt::PrayerCalculator::calculationMethodKey(prefs.calculationMethod));
+    jstring madhab = env->NewStringUTF(waqt::PrayerCalculator::madhabKey(prefs.madhab));
+    jstring theme = env->NewStringUTF(prefs.themeColor.c_str());
+    jstring majorView = env->NewStringUTF(prefs.historyMajorView.c_str());
+    jstring granularity = env->NewStringUTF(prefs.historyGranularity.c_str());
+    jstring maghribMode = env->NewStringUTF(waqt::PrayerCalculator::maghribEndModeKey(prefs.maghribEndMode));
+    jstring ishaMode = env->NewStringUTF(waqt::PrayerCalculator::ishaEndModeKey(prefs.ishaEndMode));
 
     jobject result = env->NewObject(
         g_cache.prefsSettingsClass, g_cache.prefsSettingsCons,
         prefs.showStartTime ? JNI_TRUE : JNI_FALSE,
         prefs.showEndTime ? JNI_TRUE : JNI_FALSE,
-        calcStr, madhabStr, themeStr,
-        prefs.endTimeOffset,
+        method, madhab, theme,
+        static_cast<jint>(prefs.endTimeOffset),
         prefs.latitude, prefs.longitude,
         prefs.hasLocation ? JNI_TRUE : JNI_FALSE,
-        mvStr, grStr,
-        maghribModeStr, prefs.maghribEndCustomAngle, prefs.maghribEndCustomMinutes, ishaModeStr
+        majorView, granularity,
+        maghribMode, static_cast<jint>(prefs.maghribEndCustomMinutes), ishaMode,
+        prefs.oneHandMode ? JNI_TRUE : JNI_FALSE
     );
 
-    env->DeleteLocalRef(calcStr);
-    env->DeleteLocalRef(madhabStr);
-    env->DeleteLocalRef(themeStr);
-    env->DeleteLocalRef(mvStr);
-    env->DeleteLocalRef(grStr);
-    env->DeleteLocalRef(maghribModeStr);
-    env->DeleteLocalRef(ishaModeStr);
-
+    for (jstring s : {method, madhab, theme, majorView, granularity, maghribMode, ishaMode}) env->DeleteLocalRef(s);
     return result;
 }
 
-/**
- * Updates a single preference value in the C++ SQLite database
- */
 JNIEXPORT void JNICALL
-Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeUpdatePreference(
-    JNIEnv* env, jobject /*thiz*/, jstring key, jstring value
-) {
+Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeUpdatePreference(JNIEnv* env, jobject /*thiz*/, jstring key, jstring value) {
     if (!key || !value) return;
-    const char* kStr = env->GetStringUTFChars(key, nullptr);
-    const char* vStr = env->GetStringUTFChars(value, nullptr);
-
-    waqt::WaqtEngine::getInstance().updatePreference(
-        kStr ? kStr : "",
-        vStr ? vStr : ""
-    );
-
-    if (kStr) env->ReleaseStringUTFChars(key, kStr);
-    if (vStr) env->ReleaseStringUTFChars(value, vStr);
+    waqt::WaqtEngine::getInstance().updatePreference(toStdString(env, key), toStdString(env, value));
 }
 
-/**
- * Wipes all prayer completion history from the C++ database
- */
 JNIEXPORT void JNICALL
 Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeDeleteAllHistory(JNIEnv* /*env*/, jobject /*thiz*/) {
     waqt::WaqtEngine::getInstance().deleteAllHistory();
 }
 
-/**
- * Returns a completion grid used to render streak graphs for a specific date range
- */
+/** Builds a Kotlin StreakGridData for the streak matrix */
 JNIEXPORT jobject JNICALL
 Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeGetRangeGridData(JNIEnv* env, jobject /*thiz*/, jstring startDate, jstring endDate) {
-    const char* sStr = env->GetStringUTFChars(startDate, nullptr);
-    const char* eStr = env->GetStringUTFChars(endDate, nullptr);
-    waqt::StreakGridData gridData = waqt::WaqtEngine::getInstance().getRangeGridData(sStr ? sStr : "", eStr ? eStr : "");
-    if (sStr) env->ReleaseStringUTFChars(startDate, sStr);
-    if (eStr) env->ReleaseStringUTFChars(endDate, eStr);
+    waqt::StreakGridData grid = waqt::WaqtEngine::getInstance().getRangeGridData(toStdString(env, startDate), toStdString(env, endDate));
 
-    jobject streaksList = createArrayList(env, static_cast<jint>(gridData.streaks.size()));
-
-    for (size_t i = 0; i < gridData.streaks.size(); ++i) {
-        const auto& s = gridData.streaks[i];
-        jstring pIdStr = env->NewStringUTF(s.prayerId.c_str());
-
-        jbooleanArray boolArr = env->NewBooleanArray(s.completionGrid.size());
-        std::vector<jboolean> tempBools(s.completionGrid.begin(), s.completionGrid.end());
-        env->SetBooleanArrayRegion(boolArr, 0, tempBools.size(), tempBools.data());
-
-        jbooleanArray onTimeArr = env->NewBooleanArray(s.onTimeGrid.size());
-        std::vector<jboolean> tempOnTime(s.onTimeGrid.begin(), s.onTimeGrid.end());
-        env->SetBooleanArrayRegion(onTimeArr, 0, tempOnTime.size(), tempOnTime.data());
-
-        jobject streakObj = env->NewObject(g_cache.prayerStreakClass, g_cache.prayerStreakCons, pIdStr, boolArr, onTimeArr);
-        addToArrayList(env, streaksList, streakObj);
-
-        env->DeleteLocalRef(pIdStr);
-        env->DeleteLocalRef(boolArr);
-        env->DeleteLocalRef(onTimeArr);
-        env->DeleteLocalRef(streakObj);
+    jobject streaks = newArrayList(env, waqt::PRAYER_COUNT);
+    for (const auto& streak : grid.streaks) {
+        jstring id = env->NewStringUTF(waqt::prayerId(streak.prayer));
+        jbooleanArray completion = toBooleanArray(env, streak.completionGrid);
+        jbooleanArray onTime = toBooleanArray(env, streak.onTimeGrid);
+        jobject streakObj = env->NewObject(g_cache.prayerStreakClass, g_cache.prayerStreakCons, id, completion, onTime);
+        env->DeleteLocalRef(id);
+        env->DeleteLocalRef(completion);
+        env->DeleteLocalRef(onTime);
+        addAndRelease(env, streaks, streakObj);
     }
 
-    jobject result = env->NewObject(g_cache.streakGridDataClass, g_cache.streakGridDataCons, gridData.totalDays, streaksList);
-    env->DeleteLocalRef(streaksList);
-
+    jobject result = env->NewObject(g_cache.streakGridDataClass, g_cache.streakGridDataCons, static_cast<jint>(grid.totalDays), streaks);
+    env->DeleteLocalRef(streaks);
     return result;
 }
 
-/**
- * Returns statistics for all prayers over a specific date range
- */
+/** Builds a Kotlin HistoryStatsData for the stats and bar chart views */
 JNIEXPORT jobject JNICALL
-Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeGetRangeStats(JNIEnv* env, jobject /*thiz*/, jstring startDate, jstring endDate) {
-    const char* sStr = env->GetStringUTFChars(startDate, nullptr);
-    const char* eStr = env->GetStringUTFChars(endDate, nullptr);
-    waqt::HistoryStatsData statsData = waqt::WaqtEngine::getInstance().getRangeStats(sStr ? sStr : "", eStr ? eStr : "");
-    if (sStr) env->ReleaseStringUTFChars(startDate, sStr);
-    if (eStr) env->ReleaseStringUTFChars(endDate, eStr);
+Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeGetRangeStats(JNIEnv* env, jobject /*thiz*/, jstring startDate, jstring endDate, jlong nowSec) {
+    waqt::HistoryStatsData data = waqt::WaqtEngine::getInstance().getRangeStats(toStdString(env, startDate), toStdString(env, endDate), nowSec);
 
-    jobject statsList = createArrayList(env, static_cast<jint>(statsData.stats.size()));
-
-    for (size_t i = 0; i < statsData.stats.size(); ++i) {
-        const auto& s = statsData.stats[i];
-        jstring pIdStr = env->NewStringUTF(s.prayerId.c_str());
-
-        jobject statObj = env->NewObject(g_cache.prayerStatsClass, g_cache.prayerStatsCons, pIdStr, s.onTimeCount, s.lateCount, s.missedCount);
-        addToArrayList(env, statsList, statObj);
-
-        env->DeleteLocalRef(pIdStr);
-        env->DeleteLocalRef(statObj);
+    jobject stats = newArrayList(env, waqt::PRAYER_COUNT);
+    for (const auto& item : data.stats) {
+        jstring id = env->NewStringUTF(waqt::prayerId(item.prayer));
+        jobject statObj = env->NewObject(g_cache.prayerStatsClass, g_cache.prayerStatsCons, id,
+                                         static_cast<jint>(item.onTimeCount), static_cast<jint>(item.lateCount), static_cast<jint>(item.missedCount));
+        env->DeleteLocalRef(id);
+        addAndRelease(env, stats, statObj);
     }
 
-    jobject result = env->NewObject(g_cache.historyStatsDataClass, g_cache.historyStatsDataCons, statsData.totalDays, statsList);
-    env->DeleteLocalRef(statsList);
-
+    jobject result = env->NewObject(g_cache.historyStatsDataClass, g_cache.historyStatsDataCons, static_cast<jint>(data.totalDays), stats);
+    env->DeleteLocalRef(stats);
     return result;
 }
 
-/**
- * Generates a sorted list of upcoming prayer notifications to be scheduled by the Android OS
- */
+/** Builds the list of notifications Kotlin should schedule with AlarmManager */
 JNIEXPORT jobject JNICALL
 Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeGetNotificationSchedule(JNIEnv* env, jobject /*thiz*/, jlong nowSec) {
     auto intents = waqt::WaqtEngine::getInstance().getNotificationSchedule(nowSec);
 
-    jobject resultList = createArrayList(env, static_cast<jint>(intents.size()));
-
-    for (size_t i = 0; i < intents.size(); ++i) {
-        const auto& item = intents[i];
-        jstring idStr = env->NewStringUTF(item.id.c_str());
-        jstring titleStr = env->NewStringUTF(item.title.c_str());
-        jstring bodyStr = env->NewStringUTF(item.body.c_str());
-
-        jobject obj = env->NewObject(g_cache.notificationIntentClass, g_cache.notificationIntentCons, idStr, titleStr, bodyStr, static_cast<jlong>(item.triggerTimestampSec));
-        addToArrayList(env, resultList, obj);
-
-        env->DeleteLocalRef(idStr);
-        env->DeleteLocalRef(titleStr);
-        env->DeleteLocalRef(bodyStr);
-        env->DeleteLocalRef(obj);
+    jobject result = newArrayList(env, static_cast<jint>(intents.size()));
+    for (const auto& intent : intents) {
+        jstring id = env->NewStringUTF(waqt::prayerId(intent.prayer));
+        jstring dateKey = env->NewStringUTF(intent.dateKey.c_str());
+        jobject obj = env->NewObject(
+            g_cache.notificationIntentClass, g_cache.notificationIntentCons,
+            id,
+            intent.isEndWarning ? JNI_TRUE : JNI_FALSE,
+            static_cast<jint>(intent.offsetMinutes),
+            static_cast<jlong>(intent.triggerTimestampSec),
+            dateKey
+        );
+        env->DeleteLocalRef(id);
+        env->DeleteLocalRef(dateKey);
+        addAndRelease(env, result, obj);
     }
-
-    return resultList;
-}
-
-/**
- * Marshals formatted prayer end option preview strings from C++ to a Kotlin EndOptionPreviews object
- */
-JNIEXPORT jobject JNICALL
-Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeGetEndOptionPreviews(JNIEnv* env, jobject /*thiz*/, jlong nowSec) {
-    waqt::EndOptionPreviews previews = waqt::WaqtEngine::getInstance().getEndOptionPreviews(nowSec);
-
-    jobject maghribList = createArrayList(env, static_cast<jint>(previews.maghribOptions.size()));
-    for (const auto& opt : previews.maghribOptions) {
-        jstring str = env->NewStringUTF(opt.c_str());
-        addToArrayList(env, maghribList, str);
-        env->DeleteLocalRef(str);
-    }
-
-    jobject ishaList = createArrayList(env, static_cast<jint>(previews.ishaOptions.size()));
-    for (const auto& opt : previews.ishaOptions) {
-        jstring str = env->NewStringUTF(opt.c_str());
-        addToArrayList(env, ishaList, str);
-        env->DeleteLocalRef(str);
-    }
-
-    jobject result = env->NewObject(
-        g_cache.endOptionPreviewsClass,
-        g_cache.endOptionPreviewsCons,
-        maghribList,
-        ishaList
-    );
-
-    env->DeleteLocalRef(maghribList);
-    env->DeleteLocalRef(ishaList);
-
     return result;
 }
 
-/**
- * Retrieves all prayer completion history records for backup export
- */
+/** Builds a Kotlin OptionPreviews holding raw projected timestamps for every selectable option */
+JNIEXPORT jobject JNICALL
+Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeGetOptionPreviews(JNIEnv* env, jobject /*thiz*/, jlong nowSec) {
+    waqt::OptionPreviews previews = waqt::WaqtEngine::getInstance().getOptionPreviews(nowSec);
+    jlongArray maghrib = toLongArray(env, previews.maghribEnd);
+    jlongArray isha = toLongArray(env, previews.ishaEnd);
+    jlongArray asr = toLongArray(env, previews.asrStartByMadhab);
+    jlongArray fajrByMethod = toLongArray(env, previews.fajrByMethod);
+    jlongArray ishaByMethod = toLongArray(env, previews.ishaByMethod);
+    jobject result = env->NewObject(g_cache.optionPreviewsClass, g_cache.optionPreviewsCons, maghrib, isha, asr, fajrByMethod, ishaByMethod);
+    for (jlongArray array : {maghrib, isha, asr, fajrByMethod, ishaByMethod}) env->DeleteLocalRef(array);
+    return result;
+}
+
+/** Builds the full history list for backup export */
 JNIEXPORT jobject JNICALL
 Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeGetAllHistory(JNIEnv* env, jobject /*thiz*/) {
     auto records = waqt::WaqtEngine::getInstance().getAllHistory();
-    jobject resultList = createArrayList(env, static_cast<jint>(records.size()));
-
-    for (const auto& rec : records) {
-        jstring dateKeyStr = env->NewStringUTF(rec.dateKey.c_str());
-        jstring prayerIdStr = env->NewStringUTF(rec.prayerId.c_str());
-
-        jobject item = env->NewObject(
-            g_cache.prayerHistoryRecordClass,
-            g_cache.prayerHistoryRecordCons,
-            dateKeyStr,
-            prayerIdStr,
-            rec.completed ? JNI_TRUE : JNI_FALSE,
-            rec.isOnTime ? JNI_TRUE : JNI_FALSE
+    jobject result = newArrayList(env, static_cast<jint>(records.size()));
+    for (const auto& record : records) {
+        jstring dateKey = env->NewStringUTF(record.dateKey.c_str());
+        jstring prayerId = env->NewStringUTF(record.prayerId.c_str());
+        jobject obj = env->NewObject(
+            g_cache.prayerHistoryRecordClass, g_cache.prayerHistoryRecordCons,
+            dateKey, prayerId,
+            record.completed ? JNI_TRUE : JNI_FALSE,
+            record.isOnTime ? JNI_TRUE : JNI_FALSE
         );
-
-        addToArrayList(env, resultList, item);
-
-        env->DeleteLocalRef(dateKeyStr);
-        env->DeleteLocalRef(prayerIdStr);
-        env->DeleteLocalRef(item);
+        env->DeleteLocalRef(dateKey);
+        env->DeleteLocalRef(prayerId);
+        addAndRelease(env, result, obj);
     }
-
-    return resultList;
+    return result;
 }
 
-/**
- * Destructively clears existing records and restores a batch of prayer records from backup
- */
+/** Replaces all history from parallel arrays (one entry per record) */
 JNIEXPORT jboolean JNICALL
 Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeReplaceAllHistory(
     JNIEnv* env, jobject /*thiz*/,
-    jobjectArray dateKeys,
-    jobjectArray prayerIds,
-    jbooleanArray completed,
-    jbooleanArray isOnTime
+    jobjectArray dateKeys, jobjectArray prayerIds, jbooleanArray completed, jbooleanArray isOnTime
 ) {
-    if (!dateKeys || !prayerIds || !completed || !isOnTime) {
-        return JNI_FALSE;
-    }
-
+    if (!dateKeys || !prayerIds || !completed || !isOnTime) return JNI_FALSE;
     jsize count = env->GetArrayLength(dateKeys);
-    if (env->GetArrayLength(prayerIds) != count ||
-        env->GetArrayLength(completed) != count ||
-        env->GetArrayLength(isOnTime) != count) {
+    if (env->GetArrayLength(prayerIds) != count || env->GetArrayLength(completed) != count || env->GetArrayLength(isOnTime) != count) {
         return JNI_FALSE;
     }
 
-    jboolean* compBools = env->GetBooleanArrayElements(completed, nullptr);
-    jboolean* onTimeBools = env->GetBooleanArrayElements(isOnTime, nullptr);
+    jboolean* completedFlags = env->GetBooleanArrayElements(completed, nullptr);
+    jboolean* onTimeFlags = env->GetBooleanArrayElements(isOnTime, nullptr);
+    if (!completedFlags || !onTimeFlags) return JNI_FALSE;
 
     std::vector<waqt::PrayerHistoryRecord> records;
-    records.reserve(count);
-
+    records.reserve(static_cast<size_t>(count));
     for (jsize i = 0; i < count; ++i) {
-        auto dKeyObj = static_cast<jstring>(env->GetObjectArrayElement(dateKeys, i));
-        auto pIdObj = static_cast<jstring>(env->GetObjectArrayElement(prayerIds, i));
-
-        const char* dKeyC = dKeyObj ? env->GetStringUTFChars(dKeyObj, nullptr) : "";
-        const char* pIdC = pIdObj ? env->GetStringUTFChars(pIdObj, nullptr) : "";
-
-        waqt::PrayerHistoryRecord rec;
-        rec.dateKey = dKeyC ? dKeyC : "";
-        rec.prayerId = pIdC ? pIdC : "";
-        rec.completed = (compBools[i] == JNI_TRUE);
-        rec.isOnTime = (onTimeBools[i] == JNI_TRUE);
-
-        records.push_back(rec);
-
-        if (dKeyObj && dKeyC) env->ReleaseStringUTFChars(dKeyObj, dKeyC);
-        if (pIdObj && pIdC) env->ReleaseStringUTFChars(pIdObj, pIdC);
-        if (dKeyObj) env->DeleteLocalRef(dKeyObj);
-        if (pIdObj) env->DeleteLocalRef(pIdObj);
+        auto dateKey = static_cast<jstring>(env->GetObjectArrayElement(dateKeys, i));
+        auto prayerId = static_cast<jstring>(env->GetObjectArrayElement(prayerIds, i));
+        records.push_back({toStdString(env, dateKey), toStdString(env, prayerId), completedFlags[i] == JNI_TRUE, onTimeFlags[i] == JNI_TRUE});
+        if (dateKey) env->DeleteLocalRef(dateKey);
+        if (prayerId) env->DeleteLocalRef(prayerId);
     }
+    env->ReleaseBooleanArrayElements(completed, completedFlags, JNI_ABORT);
+    env->ReleaseBooleanArrayElements(isOnTime, onTimeFlags, JNI_ABORT);
 
-    if (compBools) env->ReleaseBooleanArrayElements(completed, compBools, JNI_ABORT);
-    if (onTimeBools) env->ReleaseBooleanArrayElements(isOnTime, onTimeBools, JNI_ABORT);
-
-    bool success = waqt::WaqtEngine::getInstance().replaceAllHistory(records);
-    return success ? JNI_TRUE : JNI_FALSE;
+    return waqt::WaqtEngine::getInstance().replaceAllHistory(records) ? JNI_TRUE : JNI_FALSE;
 }
 
 } // extern "C"

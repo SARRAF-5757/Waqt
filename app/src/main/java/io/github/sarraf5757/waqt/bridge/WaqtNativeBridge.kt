@@ -1,154 +1,130 @@
-// Kotlin interface for communicating with the C++ Waqt engine
+// Kotlin entry point to the C++ engine; emits change events so screens and the scheduler stay in sync
 
 package io.github.sarraf5757.waqt.bridge
 
-import java.io.File
-
 import android.content.Context
-
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import java.io.File
 
-object WaqtNativeBridge : IWaqtBridge {
+/**
+ * `object` = a singleton: the one Kotlin-side handle to the C++ engine.
+ * The three MutableSharedFlows below are event buses: tryEmit(Unit) pings every collector
+ * (ViewModels, NotificationScheduler) so they reload after a write.
+ */
+object WaqtNativeBridge {
 
-    /**
-     * Observable flow for preference changes
-     */
-    override val preferenceUpdates = MutableSharedFlow<Unit>(
-        extraBufferCapacity = 1,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST
-    )
+    /** Fires after any preference write */
+    val preferenceUpdates = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
-    /**
-     * Observable flow for history (prayer toggle, delete all) changes
-     */
-    override val historyUpdates = MutableSharedFlow<Unit>(
-        extraBufferCapacity = 1,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    /** Fires after any history write (toggle, mark on time, delete, restore) */
+    val historyUpdates = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Fires when the set of alarms that should exist may have changed */
+    val scheduleUpdates = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Preference keys whose value changes which notifications should be scheduled */
+    private val SCHEDULE_KEYS = setOf(
+        "calculationMethod", "madhab", "endTimeOffset", "maghribEndMode", "maghribEndCustomMinutes", "ishaEndMode",
     )
 
     init {
-        // Loads the shared library built by CMake (libwaqt_core.so)
         System.loadLibrary("waqt_core")
     }
 
-    /**
-     * Passes the device's internal application path to C++ (so SQLite knows where to save files)
-     */
-    override fun initialize(context: Context): Boolean {
-        val databaseFile = File(context.filesDir, "waqt_native.db")
-        val databasePath = databaseFile.absolutePath
-        return nativeInitialize(databasePath)
+    private fun nowSec(): Long = System.currentTimeMillis() / 1000
+
+    /** Opens the SQLite database inside the app's private files directory */
+    fun initialize(context: Context): Boolean {
+        return nativeInitialize(File(context.filesDir, "waqt_native.db").absolutePath)
     }
 
-    /**
-     * Forwards GPS coordinates to the C++ core
-     */
-    override fun updateLocation(latitude: Double, longitude: Double) {
+    fun updateLocation(latitude: Double, longitude: Double) {
         nativeUpdateLocation(latitude, longitude)
         preferenceUpdates.tryEmit(Unit)
+        scheduleUpdates.tryEmit(Unit)
     }
 
-    /**
-     * Calls C++, which formats all the time and prayer strings into a ready-to-display object
-     */
-    override fun getHomeState(dayOffset: Int): NativeModels.HomeState? {
-        val nowSec = System.currentTimeMillis() / 1000
-        return nativeGetHomeState(nowSec, dayOffset)
-    }
+    fun getHomeState(dayOffset: Int = 0): NativeModels.HomeState? = nativeGetHomeState(nowSec(), dayOffset)
 
-    /**
-     * Persists a checkbox change to the SQLite database
-     */
-    override fun togglePrayer(dateKey: String, prayerId: String, completed: Boolean, isOnTime: Boolean): Boolean {
-        val result = nativeTogglePrayer(dateKey, prayerId, completed, isOnTime)
+    /** Marks a prayer complete or incomplete; the core decides whether it counts as on time */
+    fun setPrayerCompleted(dateKey: String, prayerId: String, completed: Boolean): Boolean {
+        val ok = nativeSetPrayerCompleted(dateKey, prayerId, completed, nowSec())
         historyUpdates.tryEmit(Unit)
-        return result
+        scheduleUpdates.tryEmit(Unit)
+        return ok
     }
 
-    override fun getPreferences(): NativeModels.PreferenceSettings? {
-        return nativeGetPreferences()
+    fun markPrayerOnTime(dateKey: String, prayerId: String): Boolean {
+        val ok = nativeMarkPrayerOnTime(dateKey, prayerId)
+        historyUpdates.tryEmit(Unit)
+        return ok
     }
 
-    override fun updatePreference(key: String, value: String) {
+    fun getPreferences(): NativeModels.PreferenceSettings? = nativeGetPreferences()
+
+    fun updatePreference(key: String, value: String) {
         nativeUpdatePreference(key, value)
         preferenceUpdates.tryEmit(Unit)
+        if (key in SCHEDULE_KEYS) scheduleUpdates.tryEmit(Unit)
     }
 
-    override fun deleteAllHistory() {
+    fun deleteAllHistory() {
         nativeDeleteAllHistory()
         historyUpdates.tryEmit(Unit)
+        scheduleUpdates.tryEmit(Unit)
     }
 
-    override fun getRangeGridData(startDate: String, endDate: String): NativeModels.StreakGridData? {
-        return nativeGetRangeGridData(startDate, endDate)
+    fun getRangeGridData(startDate: String, endDate: String): NativeModels.StreakGridData? = nativeGetRangeGridData(startDate, endDate)
+
+    fun getRangeStats(startDate: String, endDate: String): NativeModels.HistoryStatsData? = nativeGetRangeStats(startDate, endDate, nowSec())
+
+    fun getNotificationSchedule(): List<NativeModels.NotificationIntent> {
+        val schedule = nativeGetNotificationSchedule(nowSec())
+        return if (schedule == null) emptyList() else schedule
     }
 
-    override fun getRangeStats(startDate: String, endDate: String): NativeModels.HistoryStatsData? {
-        return nativeGetRangeStats(startDate, endDate)
+    /** Projected times for every Settings option; see NativeModels.OptionPreviews for ordering */
+    fun getOptionPreviews(): NativeModels.OptionPreviews? = nativeGetOptionPreviews(nowSec())
+
+    fun getAllHistory(): List<NativeModels.PrayerHistoryRecord> {
+        val history = nativeGetAllHistory()
+        return if (history == null) emptyList() else history
     }
 
-    override fun getNotificationSchedule(): List<NativeModels.NotificationIntent> {
-        val nowSec = System.currentTimeMillis() / 1000
-        val schedule = nativeGetNotificationSchedule(nowSec)
-        if (schedule != null) {
-            return schedule
-        } else {
-            return emptyList()
-        }
-    }
-
-    /**
-     * Retrieves precomputed formatted preview times for prayer end options from C++ core
-     */
-    override fun getEndOptionPreviews(): NativeModels.EndOptionPreviews? {
-        val nowSec = System.currentTimeMillis() / 1000
-        return nativeGetEndOptionPreviews(nowSec)
-    }
-
-    /**
-     * Retrieves all prayer history records from the C++ database
-     */
-    override fun getAllHistory(): List<NativeModels.PrayerHistoryRecord> {
-        return nativeGetAllHistory() ?: emptyList()
-    }
-
-    /**
-     * Replaces all prayer history records in the C++ database with the imported batch
-     */
-    override fun replaceAllHistory(records: List<NativeModels.PrayerHistoryRecord>): Boolean {
-        val count = records.size
-        val dateKeys = Array(count) { records[it].dateKey }
-        val prayerIds = Array(count) { records[it].prayerId }
-        val completed = BooleanArray(count) { records[it].completed }
-        val isOnTime = BooleanArray(count) { records[it].isOnTime }
-        val success = nativeReplaceAllHistory(dateKeys, prayerIds, completed, isOnTime)
-        if (success) {
+    /** Replaces all history with the imported batch; emits updates only on success */
+    fun replaceAllHistory(records: List<NativeModels.PrayerHistoryRecord>): Boolean {
+        // Split the records into four parallel arrays, which is what the JNI function takes
+        val dateKeys = Array(records.size) { index -> records[index].dateKey }
+        val prayerIds = Array(records.size) { index -> records[index].prayerId }
+        val completed = BooleanArray(records.size) { index -> records[index].completed }
+        val isOnTime = BooleanArray(records.size) { index -> records[index].isOnTime }
+        val ok = nativeReplaceAllHistory(dateKeys, prayerIds, completed, isOnTime)
+        if (ok) {
             historyUpdates.tryEmit(Unit)
+            scheduleUpdates.tryEmit(Unit)
         }
-        return success
+        return ok
     }
 
-    /**
-     * NATIVE EXTERNAL DECLARATIONS - in bridge/jni_bindings.cpp
-     * [The 'external' keyword tells the Kotlin compiler that the implementation is in the shared library]
-     */
+    // Implemented in app/src/main/cpp/bridge/jni_bindings.cpp
     private external fun nativeInitialize(dbPath: String): Boolean
     private external fun nativeUpdateLocation(latitude: Double, longitude: Double)
     private external fun nativeGetHomeState(nowSec: Long, dayOffset: Int): NativeModels.HomeState?
-    private external fun nativeTogglePrayer(dateKey: String, prayerId: String, completed: Boolean, isOnTime: Boolean): Boolean
+    private external fun nativeSetPrayerCompleted(dateKey: String, prayerId: String, completed: Boolean, nowSec: Long): Boolean
+    private external fun nativeMarkPrayerOnTime(dateKey: String, prayerId: String): Boolean
     private external fun nativeGetPreferences(): NativeModels.PreferenceSettings?
     private external fun nativeUpdatePreference(key: String, value: String)
     private external fun nativeDeleteAllHistory()
     private external fun nativeGetRangeGridData(startDate: String, endDate: String): NativeModels.StreakGridData?
-    private external fun nativeGetRangeStats(startDate: String, endDate: String): NativeModels.HistoryStatsData?
+    private external fun nativeGetRangeStats(startDate: String, endDate: String, nowSec: Long): NativeModels.HistoryStatsData?
     private external fun nativeGetNotificationSchedule(nowSec: Long): List<NativeModels.NotificationIntent>?
-    private external fun nativeGetEndOptionPreviews(nowSec: Long): NativeModels.EndOptionPreviews?
+    private external fun nativeGetOptionPreviews(nowSec: Long): NativeModels.OptionPreviews?
     private external fun nativeGetAllHistory(): List<NativeModels.PrayerHistoryRecord>?
     private external fun nativeReplaceAllHistory(
         dateKeys: Array<String>,
         prayerIds: Array<String>,
         completed: BooleanArray,
-        isOnTime: BooleanArray
+        isOnTime: BooleanArray,
     ): Boolean
 }

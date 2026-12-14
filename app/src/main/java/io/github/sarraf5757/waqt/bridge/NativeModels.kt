@@ -1,4 +1,4 @@
-// Kotlin data classes mirroring the C++ structures
+// Kotlin data classes mirroring the C++ structures; constructor signatures are cached in jni_bindings.cpp
 
 package io.github.sarraf5757.waqt.bridge
 
@@ -7,35 +7,27 @@ import kotlinx.serialization.Serializable
 
 class NativeModels {
 
-    /**
-     * UI representation of a single prayer task card
-     */
+    /** One prayer row: stable ID, window in UNIX seconds (0 = unknown), and completion flags */
     @Immutable
     data class UIPrayerItem(
         val id: String,
-        val name: String,
-        val startTimeStr: String,
-        val endTimeStr: String,
         val startTime: Long,
         val endTime: Long,
         val isCompleted: Boolean,
-        val isOnTime: Boolean
+        val isOnTime: Boolean,
     )
 
-    /**
-     * Home screen state for today's prayers
-     */
+    /** Home screen state for one logical (Fajr-shifted) day */
     @Immutable
     data class HomeState(
         val dateKey: String,
         val prayers: List<UIPrayerItem>,
         val showStartTime: Boolean,
-        val showEndTime: Boolean
+        val showEndTime: Boolean,
+        val currentPrayerIndex: Int,
     )
 
-    /**
-     * User preference settings
-     */
+    /** User preferences; enum-like fields carry their storage keys */
     @Immutable
     data class PreferenceSettings(
         val showStartTime: Boolean,
@@ -50,92 +42,84 @@ class NativeModels {
         val historyMajorView: String,
         val historyGranularity: String,
         val maghribEndMode: String,
-        val maghribEndCustomAngle: Double,
         val maghribEndCustomMinutes: Int,
-        val ishaEndMode: String
+        val ishaEndMode: String,
+        val oneHandMode: Boolean,
     )
 
     /**
-     * Preview strings for dropdown options
+     * Projected times for today under each selectable option (0 = no location yet).
+     * Array order matches the key lists in PrayerFormat: MAGHRIB_END_KEYS, ISHA_END_KEYS,
+     * MADHABS, and CALCULATION_METHODS.
      */
     @Immutable
-    data class EndOptionPreviews(
-        val maghribOptions: List<String>,
-        val ishaOptions: List<String>
+    class OptionPreviews(
+        val maghribEndTimes: LongArray,
+        val ishaEndTimes: LongArray,
+        val asrStartByMadhab: LongArray,
+        val fajrByMethod: LongArray,
+        val ishaByMethod: LongArray,
     )
 
-    /**
-     * Notification schedule intent returned by C++ core
-     */
+    /** A notification to schedule; the title is built in Kotlin from these fields */
     @Immutable
     data class NotificationIntent(
-        val id: String,
-        val title: String,
-        val body: String,
-        val triggerTimestampSec: Long
+        val prayerId: String,
+        val isEndWarning: Boolean,
+        val offsetMinutes: Int,
+        val triggerTimestampSec: Long,
+        val dateKey: String,
     )
 
-    /**
-     * Completion grid for a single prayer for maximum display-able days
-     */
+    /** Completion grid for one prayer over a day range */
     @Immutable
     data class PrayerStreak(
         val prayerId: String,
         val completionGrid: BooleanArray,
-        val onTimeGrid: BooleanArray
+        val onTimeGrid: BooleanArray,
     )
 
-    /**
-     * Container for all 5 prayer streak grids
-     */
+    /** All five streak grids */
     @Immutable
     data class StreakGridData(
         val totalDays: Int,
-        val streaks: List<PrayerStreak>
+        val streaks: List<PrayerStreak>,
     )
 
-    /**
-     * Aggregate statistics for a single prayer
-     */
+    /** Aggregate counts for one prayer */
     @Immutable
     data class PrayerStats(
         val prayerId: String,
         val onTimeCount: Int,
         val lateCount: Int,
-        val missedCount: Int
+        val missedCount: Int,
     )
 
-    /**
-     * Container for all aggregate history stats
-     */
+    /** Aggregate counts for all prayers */
     @Immutable
     data class HistoryStatsData(
         val totalDays: Int,
-        val stats: List<PrayerStats>
+        val stats: List<PrayerStats>,
     )
 
-    /**
-     * Single prayer completion history record
-     */
+    /** One history row for backup export/import */
     @Serializable
     @Immutable
     data class PrayerHistoryRecord(
         val dateKey: String,
         val prayerId: String,
         val completed: Boolean,
-        val isOnTime: Boolean
+        val isOnTime: Boolean,
     )
 
-    /**
-     * Export/import backup payload containing prayer completion logs
-     */
+    /** Backup file payload */
     @Serializable
     @Immutable
     data class HistoryBackupPayload(
         val version: Int = 1,
-        val appVersion: String = "2.1.0",
+        val appVersion: String = "",
         val exportedAt: Long = System.currentTimeMillis(),
         val totalRecords: Int = 0,
-        val history: List<PrayerHistoryRecord> = emptyList()
+        val history: List<PrayerHistoryRecord> = emptyList(),
     )
 }

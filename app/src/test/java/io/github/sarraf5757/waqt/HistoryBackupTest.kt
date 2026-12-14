@@ -3,7 +3,6 @@
 package io.github.sarraf5757.waqt
 
 import io.github.sarraf5757.waqt.bridge.NativeModels
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -112,7 +111,12 @@ class HistoryBackupTest {
         val testRecords = listOf(
             NativeModels.PrayerHistoryRecord("2026-11-01", "Fajr", true, true), // Valid
             NativeModels.PrayerHistoryRecord("invalid-date", "Dhuhr", true, true), // Invalid date
-            NativeModels.PrayerHistoryRecord("2026-11-01", "Tahajjud", true, true), // Invalid prayer ID
+            NativeModels.PrayerHistoryRecord(
+                "2026-11-01",
+                "Tahajjud",
+                true,
+                true
+            ), // Invalid prayer ID
             NativeModels.PrayerHistoryRecord("2026-13-99", "Isha", true, true), // Malformed date
             NativeModels.PrayerHistoryRecord("2026-11-02", "Isha", true, false) // Valid
         )
