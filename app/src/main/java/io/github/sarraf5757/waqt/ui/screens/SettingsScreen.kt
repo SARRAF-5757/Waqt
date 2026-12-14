@@ -1,6 +1,9 @@
-/**
- * Settings screen UI for preferences and calculation controls
- */
+// Settings screen: reminders, calculation options, appearance, backup, and the danger zone
+//
+// Structure: SettingsScreen (ViewModel, file pickers, toasts) -> SettingsScreenContent (layout) ->
+// small building blocks at the bottom of this file (SettingsCard, ChoiceRow, SliderSetting,
+// ColorSwatch, SingleChoiceDialog). Every option that changes prayer times shows the projected
+// time next to it, using OptionPreviews computed by the C++ core.
 
 package io.github.sarraf5757.waqt.ui.screens
 
@@ -9,6 +12,9 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,672 +27,634 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MultiChoiceSegmentedButtonRow
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.sarraf5757.waqt.R
 import io.github.sarraf5757.waqt.bridge.NativeModels
+import io.github.sarraf5757.waqt.ui.OptionLabel
+import io.github.sarraf5757.waqt.ui.PrayerFormat
+import io.github.sarraf5757.waqt.ui.components.ScreenTitle
 import io.github.sarraf5757.waqt.ui.theme.THEME_ACCENT_OPTIONS
+import io.github.sarraf5757.waqt.ui.theme.THEME_KEY_DYNAMIC
 import io.github.sarraf5757.waqt.ui.theme.WaqtTheme
+import io.github.sarraf5757.waqt.ui.theme.isDynamicThemeKey
+import io.github.sarraf5757.waqt.ui.theme.tabular
 import io.github.sarraf5757.waqt.ui.viewmodels.SettingsViewModel
+import java.time.LocalDate
+import kotlin.math.roundToInt
 
+/** Which single-choice dialog is open */
+private enum class ChoiceDialog { CALCULATION_METHOD, MADHAB, MAGHRIB_END, ISHA_END }
 
-/**
- * Renders Settings screen layout with interactive controls, backup/restore, and delete dialog
- */
-@OptIn(ExperimentalMaterial3Api::class)
+/** One row in a single-choice dialog: stored key, label, and an optional projected time */
+private data class ChoiceOption(val key: String, val label: String, val supporting: String?)
+
+/** Wires the ViewModel, file pickers, and toasts to the stateless content */
 @Composable
 fun SettingsScreen(viewModel: SettingsViewModel, contentPadding: PaddingValues) {
-    val prefs by viewModel.prefs.collectAsState()
-    val previews by viewModel.endOptionPreviews.collectAsState()
-    val userMessage by viewModel.userMessage.collectAsState()
-    val pendingRestorePayload by viewModel.pendingRestorePayload.collectAsState()
+    // collectAsState() makes this composable re-run whenever the flow's value changes
+    val prefs = viewModel.prefs.collectAsState().value
+    val previews = viewModel.optionPreviews.collectAsState().value
+    val userMessage = viewModel.userMessage.collectAsState().value
+    val userMessageIsError = viewModel.userMessageIsError.collectAsState().value
+    val pendingRestorePayload = viewModel.pendingRestorePayload.collectAsState().value
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
 
-    val exportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) {
-            viewModel.exportBackup(uri)
-        }
+    // System file pickers; the lambda runs with the chosen document (null if the user cancelled)
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) viewModel.exportBackup(uri)
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.prepareRestore(uri)
     }
 
-    val importLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.prepareRestore(uri)
-        }
-    }
-
+    // One-shot toast for export/restore results, with a success or failure haptic
     LaunchedEffect(userMessage) {
-        val msg = userMessage
-        if (msg != null) {
-            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        if (userMessage != null) {
+            haptics.performHapticFeedback(if (userMessageIsError) HapticFeedbackType.Reject else HapticFeedbackType.Confirm)
+            Toast.makeText(context, userMessage, Toast.LENGTH_SHORT).show()
             viewModel.clearUserMessage()
         }
     }
 
-    val settings = prefs ?: return
+    if (prefs == null) return   // still loading
 
     SettingsScreenContent(
-        settings = settings,
+        settings = prefs,
         previews = previews,
         contentPadding = contentPadding,
-        onUpdateEndTimeOffset = { viewModel.updateEndTimeOffset(it) },
-        onUpdateCalculationMethod = { viewModel.updateCalculationMethod(it) },
-        onUpdateMadhab = { viewModel.updateMadhab(it) },
-        onUpdateMaghribEndMode = { viewModel.updateMaghribEndMode(it) },
-        onUpdateMaghribEndCustomMinutes = { viewModel.updateMaghribEndCustomMinutes(it) },
-        onUpdateIshaEndMode = { viewModel.updateIshaEndMode(it) },
-        onUpdateShowStartTime = { viewModel.updateShowStartTime(it) },
-        onUpdateShowEndTime = { viewModel.updateShowEndTime(it) },
-        onUpdateThemeColor = { viewModel.updateThemeColor(it) },
-        onDeleteAllHistory = { viewModel.deleteAllHistory() },
-        onExportBackup = {
-            val todayStr = java.time.LocalDate.now().toString()
-            exportLauncher.launch("waqt_backup_$todayStr.json")
-        },
-        onRestoreBackup = {
-            importLauncher.launch(arrayOf("application/json", "*/*"))
-        }
+        onUpdateEndTimeOffset = viewModel::updateEndTimeOffset,
+        onUpdateCalculationMethod = viewModel::updateCalculationMethod,
+        onUpdateMadhab = viewModel::updateMadhab,
+        onUpdateMaghribEndMode = viewModel::updateMaghribEndMode,
+        onUpdateMaghribEndCustomMinutes = viewModel::updateMaghribEndCustomMinutes,
+        onUpdateIshaEndMode = viewModel::updateIshaEndMode,
+        onUpdateShowStartTime = viewModel::updateShowStartTime,
+        onUpdateShowEndTime = viewModel::updateShowEndTime,
+        onUpdateThemeColor = viewModel::updateThemeColor,
+        onUpdateOneHandMode = viewModel::updateOneHandMode,
+        onDeleteAllHistory = viewModel::deleteAllHistory,
+        onExportBackup = { exportLauncher.launch("waqt_backup_" + LocalDate.now() + ".json") },
+        onRestoreBackup = { importLauncher.launch(arrayOf("application/json", "*/*")) },
     )
 
-    val payloadToRestore = pendingRestorePayload
-    if (payloadToRestore != null) {
+    if (pendingRestorePayload != null) {
         AlertDialog(
-            onDismissRequest = { viewModel.dismissRestoreDialog() },
+            onDismissRequest = viewModel::dismissRestoreDialog,
             title = { Text(stringResource(R.string.restore_confirm_title)) },
-            text = { Text(stringResource(R.string.restore_confirm_message, payloadToRestore.totalRecords)) },
+            text = { Text(stringResource(R.string.restore_confirm_message, pendingRestorePayload.totalRecords)) },
             confirmButton = {
-                TextButton(
-                    onClick = { viewModel.confirmRestore(payloadToRestore) }
-                ) {
-                    Text(stringResource(R.string.restore), color = MaterialTheme.colorScheme.error)
-                }
+                TextButton(onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    viewModel.confirmRestore(pendingRestorePayload)
+                }) { Text(stringResource(R.string.restore), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
-                TextButton(onClick = { viewModel.dismissRestoreDialog() }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
+                TextButton(onClick = viewModel::dismissRestoreDialog) { Text(stringResource(R.string.cancel)) }
+            },
         )
     }
 }
 
-/**
- * Content composable rendering settings groups, option dropdowns, and danger zone
- */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Stateless Settings layout; every callback writes one preference */
 @Composable
 fun SettingsScreenContent(
     settings: NativeModels.PreferenceSettings,
-    previews: NativeModels.EndOptionPreviews?,
+    previews: NativeModels.OptionPreviews?,
     contentPadding: PaddingValues,
-    onUpdateEndTimeOffset: (String) -> Unit,
+    onUpdateEndTimeOffset: (Int) -> Unit,
     onUpdateCalculationMethod: (String) -> Unit,
     onUpdateMadhab: (String) -> Unit,
     onUpdateMaghribEndMode: (String) -> Unit,
-    onUpdateMaghribEndCustomMinutes: (String) -> Unit,
+    onUpdateMaghribEndCustomMinutes: (Int) -> Unit,
     onUpdateIshaEndMode: (String) -> Unit,
     onUpdateShowStartTime: (Boolean) -> Unit,
     onUpdateShowEndTime: (Boolean) -> Unit,
     onUpdateThemeColor: (String) -> Unit,
+    onUpdateOneHandMode: (Boolean) -> Unit,
     onDeleteAllHistory: () -> Unit,
     onExportBackup: () -> Unit,
-    onRestoreBackup: () -> Unit
+    onRestoreBackup: () -> Unit,
 ) {
-    var showDeleteDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val darkTheme = isSystemInDarkTheme()
+    val haptics = LocalHapticFeedback.current
+    // remember { mutableStateOf(x) } = a value that survives re-runs of this function and
+    // triggers a re-run when its .value changes (Compose's reactive state cell)
+    val showDeleteDialog = remember { mutableStateOf(false) }
+    val openDialog = remember { mutableStateOf<ChoiceDialog?>(null) }
 
-    val calculationMethods = listOf(
-        "MoonsightingCommittee" to stringResource(R.string.calc_moonsighting_committee),
-        "MuslimWorldLeague" to stringResource(R.string.calc_muslim_world_league),
-        "Egyptian" to stringResource(R.string.calc_egyptian),
-        "Karachi" to stringResource(R.string.calc_karachi),
-        "UmmAlQura" to stringResource(R.string.calc_umm_al_qura),
-        "Dubai" to stringResource(R.string.calc_dubai),
-        "NorthAmerica" to stringResource(R.string.calc_isna),
-        "Kuwait" to stringResource(R.string.calc_kuwait),
-        "Qatar" to stringResource(R.string.calc_qatar),
-        "Singapore" to stringResource(R.string.calc_singapore),
-        "Turkey" to stringResource(R.string.calc_turkey),
-        "Tehran" to stringResource(R.string.calc_tehran)
-    )
+    // --- Helpers that turn a preview timestamp (0 = unknown) into a short string or null ---
 
-    val madhabOptions = listOf(
-        "shafi" to stringResource(R.string.madhab_shafi),
-        "hanafi" to stringResource(R.string.madhab_hanafi)
-    )
+    fun timeAt(times: LongArray?, index: Int): String? {
+        if (times == null || index < 0 || index >= times.size) return null
+        if (times[index] <= 0) return null
+        return PrayerFormat.formatTime(context, times[index])
+    }
+
+    fun asrPreview(madhabKey: String): String? {
+        val asr = timeAt(previews?.asrStartByMadhab, PrayerFormat.indexOf(PrayerFormat.MADHABS, madhabKey))
+        if (asr == null) return null
+        return context.getString(R.string.preview_asr_begins, asr)
+    }
+
+    fun methodPreview(methodKey: String): String? {
+        val index = PrayerFormat.indexOf(PrayerFormat.CALCULATION_METHODS, methodKey)
+        val fajr = timeAt(previews?.fajrByMethod, index)
+        val isha = timeAt(previews?.ishaByMethod, index)
+        if (fajr == null || isha == null) return null
+        return context.getString(R.string.preview_fajr_isha, fajr, isha)
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(contentPadding)
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 20.dp),
-        horizontalAlignment = Alignment.Start
+            .padding(horizontal = 20.dp),
     ) {
-        Spacer(modifier = Modifier.height(26.dp))
+        ScreenTitle(stringResource(R.string.settings_title))
 
-        // Title
-        Text(
-            text = stringResource(R.string.settings_title),
-            style = MaterialTheme.typography.titleLarge.copy(fontSize = 30.sp, fontWeight = FontWeight.Bold),
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 18.dp)
-        )
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // Section: Notifications
-        SectionHeader(text = stringResource(R.string.section_notifications))
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-        ) {
-            ListItem(
-                headlineContent = {
-                    Text(
-                        text = stringResource(R.string.end_time_reminder_label),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+        // ---------- Notifications ----------
+        SectionHeader(stringResource(R.string.section_notifications))
+        SettingsCard {
+            SliderSetting(
+                title = stringResource(R.string.end_time_reminder_label),
+                value = settings.endTimeOffset,
+                range = 0..60,
+                step = 5,
+                valueText = { minutes ->
+                    if (minutes == 0) stringResource(R.string.reminder_off) else stringResource(R.string.minutes_value, minutes)
                 },
-                supportingContent = {
-                    TextField(
-                        value = settings.endTimeOffset.toString(),
-                        onValueChange = { onUpdateEndTimeOffset(it) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface
-                        )
-                    )
-                },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.padding(vertical = 8.dp)
+                onCommit = onUpdateEndTimeOffset,
             )
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Section: Prayer Times
-        SectionHeader(text = stringResource(R.string.section_prayer_times))
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-        ) {
-            Column {
-                DropdownSettingItem(
-                    label = stringResource(R.string.calculation_method_label),
-                    currentValue = settings.calculationMethod,
-                    options = calculationMethods,
-                    onSelect = { onUpdateCalculationMethod(it) }
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                )
-                DropdownSettingItem(
-                    label = stringResource(R.string.madhab_label),
-                    currentValue = settings.madhab,
-                    options = madhabOptions,
-                    onSelect = { onUpdateMadhab(it) }
-                )
-                
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                )
-
-                val maghribOptionKeys = listOf("TIED_TO_ISHA", "RED_TWILIGHT", "WHITE_TWILIGHT", "FIXED_MINUTES")
-                val maghribOptions = maghribOptionKeys.mapIndexed { index, key ->
-                    key to (previews?.maghribOptions?.getOrNull(index) ?: key)
-                }
-
-                DropdownSettingItem(
-                    label = "Maghrib End",
-                    currentValue = settings.maghribEndMode,
-                    options = maghribOptions,
-                    onSelect = { onUpdateMaghribEndMode(it) }
-                )
-                
-                if (settings.maghribEndMode == "FIXED_MINUTES") {
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = "Maghrib Fixed Minutes: ${settings.maghribEndCustomMinutes}m",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        supportingContent = {
-                            Slider(
-                                value = settings.maghribEndCustomMinutes.toFloat(),
-                                onValueChange = { onUpdateMaghribEndCustomMinutes(it.toInt().toString()) },
-                                valueRange = 10f..120f,
-                                steps = 11,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
-                            )
-                        },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        modifier = Modifier.padding(bottom = 8.dp)
-                    )
-                }
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                )
-
-                val ishaOptionKeys = listOf("ISLAMIC_MIDNIGHT", "FIRST_THIRD", "ASTRONOMICAL_MIDNIGHT", "FAJR_START")
-                val ishaOptions = ishaOptionKeys.mapIndexed { index, key ->
-                    key to (previews?.ishaOptions?.getOrNull(index) ?: key)
-                }
-
-                DropdownSettingItem(
-                    label = "Isha End",
-                    currentValue = settings.ishaEndMode,
-                    options = ishaOptions,
-                    onSelect = { onUpdateIshaEndMode(it) }
+        // ---------- Prayer times ----------
+        SectionHeader(stringResource(R.string.section_prayer_times))
+        SettingsCard {
+            ChoiceRow(
+                label = stringResource(R.string.calculation_method_label),
+                value = PrayerFormat.labelFor(context, PrayerFormat.CALCULATION_METHODS, settings.calculationMethod),
+                detail = methodPreview(settings.calculationMethod),
+                onClick = { openDialog.value = ChoiceDialog.CALCULATION_METHOD },
+            )
+            SettingsDivider()
+            ChoiceRow(
+                label = stringResource(R.string.madhab_label),
+                value = PrayerFormat.labelFor(context, PrayerFormat.MADHABS, settings.madhab),
+                detail = asrPreview(settings.madhab),
+                onClick = { openDialog.value = ChoiceDialog.MADHAB },
+            )
+            SettingsDivider()
+            ChoiceRow(
+                label = stringResource(R.string.maghrib_end_label),
+                value = stringResource(PrayerFormat.maghribEndLabel(settings.maghribEndMode)),
+                detail = timeAt(previews?.maghribEndTimes, PrayerFormat.MAGHRIB_END_KEYS.indexOf(settings.maghribEndMode)),
+                onClick = { openDialog.value = ChoiceDialog.MAGHRIB_END },
+            )
+            if (settings.maghribEndMode == "FIXED_MINUTES") {
+                SliderSetting(
+                    title = stringResource(R.string.maghrib_fixed_minutes_label),
+                    value = settings.maghribEndCustomMinutes,
+                    range = 30..120,
+                    step = 5,
+                    valueText = { minutes -> stringResource(R.string.minutes_value, minutes) },
+                    onCommit = onUpdateMaghribEndCustomMinutes,
                 )
             }
+            SettingsDivider()
+            ChoiceRow(
+                label = stringResource(R.string.isha_end_label),
+                value = stringResource(PrayerFormat.ishaEndLabel(settings.ishaEndMode)),
+                detail = timeAt(previews?.ishaEndTimes, PrayerFormat.ISHA_END_KEYS.indexOf(settings.ishaEndMode)),
+                onClick = { openDialog.value = ChoiceDialog.ISHA_END },
+            )
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Section: Appearance
-        SectionHeader(text = stringResource(R.string.section_appearance))
-
-        // Time Display Segmented Buttons
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-        ) {
+        // ---------- Appearance ----------
+        SectionHeader(stringResource(R.string.section_appearance))
+        SettingsCard {
+            // Which times appear on the Home prayer cards
             ListItem(
-                headlineContent = {
-                    Text(
-                        text = stringResource(R.string.time_display_label),
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
+                headlineContent = { Text(stringResource(R.string.time_display_label)) },
                 supportingContent = {
-                    val options = listOf(
-                        stringResource(R.string.start_time),
-                        stringResource(R.string.end_time)
-                    )
-
-                    MultiChoiceSegmentedButtonRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
-                    ) {
-                        // Start Time Button
-                        val startTimeLabel = options[0]
+                    MultiChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                         SegmentedButton(
-                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = options.size),
-                            onCheckedChange = {
-                                onUpdateShowStartTime(!settings.showStartTime)
-                            },
                             checked = settings.showStartTime,
-                            icon = { SegmentedButtonDefaults.Icon(settings.showStartTime) },
-                            label = {
-                                Text(
-                                    text = startTimeLabel,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
-                                )
+                            onCheckedChange = { checked ->
+                                haptics.performHapticFeedback(if (checked) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+                                onUpdateShowStartTime(checked)
                             },
-                            colors = SegmentedButtonDefaults.colors(
-                                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                            label = { Text(stringResource(R.string.start_time)) },
                         )
-
-                        // End Time Button
-                        val endTimeLabel = options[1]
                         SegmentedButton(
-                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = options.size),
-                            onCheckedChange = {
-                                onUpdateShowEndTime(!settings.showEndTime)
-                            },
                             checked = settings.showEndTime,
-                            icon = { SegmentedButtonDefaults.Icon(settings.showEndTime) },
-                            label = {
-                                Text(
-                                    text = endTimeLabel,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
-                                )
+                            onCheckedChange = { checked ->
+                                haptics.performHapticFeedback(if (checked) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+                                onUpdateShowEndTime(checked)
                             },
-                            colors = SegmentedButtonDefaults.colors(
-                                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
+                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                            label = { Text(stringResource(R.string.end_time)) },
                         )
                     }
                 },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.padding(vertical = 8.dp)
             )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Colors
-        val materialYouLabel = stringResource(R.string.material_you)
-        val isMaterialYou = settings.themeColor == materialYouLabel
-        // Material You - hidden on unsupported systems
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val materialYouPrimary = if (darkTheme) dynamicDarkColorScheme(context).primary else dynamicLightColorScheme(context).primary
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Card(
-                onClick = { onUpdateThemeColor("Material You") },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (isMaterialYou) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
-                )
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+            SettingsDivider()
+            // One-hand mode: Home and History move their controls to the bottom
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.one_hand_mode_label)) },
+                supportingContent = { Text(stringResource(R.string.one_hand_mode_desc)) },
+                trailingContent = {
+                    Switch(
+                        checked = settings.oneHandMode,
+                        onCheckedChange = { checked ->
+                            haptics.performHapticFeedback(if (checked) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+                            onUpdateOneHandMode(checked)
+                        },
+                    )
+                },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable { onUpdateOneHandMode(!settings.oneHandMode) },
+            )
+            SettingsDivider()
+            // Accent color: Material You first, then the presets
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Text(stringResource(R.string.theme_color_label), style = MaterialTheme.typography.bodyLarge)
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(materialYouPrimary)
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = materialYouLabel,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                        color = if (isMaterialYou) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Custom Colors Grid
-        val chunkedColors = THEME_ACCENT_OPTIONS.chunked(2)
-        chunkedColors.forEach { rowColors ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                rowColors.forEach { colorOption ->
-                    val isSelected = !isMaterialYou && settings.themeColor.equals(colorOption.hexString, ignoreCase = true)
-                    Card(
-                        onClick = { onUpdateThemeColor(colorOption.hexString) },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val dynamicPrimary = if (isSystemInDarkTheme()) dynamicDarkColorScheme(context).primary else dynamicLightColorScheme(context).primary
+                        ColorSwatch(
+                            color = dynamicPrimary,
+                            label = stringResource(R.string.material_you),
+                            selected = isDynamicThemeKey(settings.themeColor),
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                onUpdateThemeColor(THEME_KEY_DYNAMIC)
+                            },
                         )
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(colorOption.color)
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = stringResource(colorOption.nameRes),
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                        }
+                    }
+                    for (option in THEME_ACCENT_OPTIONS) {
+                        ColorSwatch(
+                            color = option.color,
+                            label = stringResource(option.nameRes),
+                            selected = !isDynamicThemeKey(settings.themeColor) && settings.themeColor.equals(option.key, ignoreCase = true),
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                onUpdateThemeColor(option.key)
+                            },
+                        )
                     }
                 }
-                if (rowColors.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
             }
-            Spacer(modifier = Modifier.height(12.dp))
         }
 
-        Spacer(modifier = Modifier.height(32.dp))
-
-        // Section: Backup & Restore
-        SectionHeader(text = stringResource(R.string.section_backup_restore))
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Button(
-            onClick = onExportBackup,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp),
-            shape = RoundedCornerShape(30.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-            )
-        ) {
-            Text(
-                text = stringResource(R.string.export_backup_btn),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            )
+        // ---------- Backup ----------
+        SectionHeader(stringResource(R.string.section_backup_restore))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FilledTonalButton(onClick = onExportBackup, modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.export_backup_btn))
+            }
+            FilledTonalButton(onClick = onRestoreBackup, modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.restore_backup_btn))
+            }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-
+        // ---------- Danger zone ----------
+        SectionHeader(stringResource(R.string.section_danger_zone))
         Button(
-            onClick = onRestoreBackup,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp),
-            shape = RoundedCornerShape(30.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                contentColor = MaterialTheme.colorScheme.onTertiaryContainer
-            )
-        ) {
-            Text(
-                text = stringResource(R.string.restore_backup_btn),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        // Section: Danger Zone
-        SectionHeader(text = stringResource(R.string.section_danger_zone))
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Button(
-            onClick = { showDeleteDialog = true },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp),
-            shape = RoundedCornerShape(30.dp),
+            onClick = { showDeleteDialog.value = true },
+            modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.error
-            )
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            ),
         ) {
-            Text(
-                text = stringResource(R.string.delete_all_records_btn),
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            )
+            Text(stringResource(R.string.delete_all_records_btn))
         }
+
+        Spacer(modifier = Modifier.height(24.dp))
     }
 
-    if (showDeleteDialog) {
+    if (showDeleteDialog.value) {
         AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
+            onDismissRequest = { showDeleteDialog.value = false },
             title = { Text(stringResource(R.string.delete_all_records_dialog_title)) },
             text = { Text(stringResource(R.string.delete_all_records_dialog_text)) },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteDialog = false
-                        onDeleteAllHistory()
-                    }
-                ) {
-                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
-                }
+                TextButton(onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    showDeleteDialog.value = false
+                    onDeleteAllHistory()
+                }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            }
+                TextButton(onClick = { showDeleteDialog.value = false }) { Text(stringResource(R.string.cancel)) }
+            },
         )
+    }
+
+    // ---------- Pickers (one dialog per option kind) ----------
+    when (openDialog.value) {
+        ChoiceDialog.CALCULATION_METHOD -> {
+            val options = mutableListOf<ChoiceOption>()
+            for (method in PrayerFormat.CALCULATION_METHODS) {
+                options.add(ChoiceOption(method.key, stringResource(method.labelRes), methodPreview(method.key)))
+            }
+            SingleChoiceDialog(
+                title = stringResource(R.string.calculation_method_label),
+                options = options,
+                selectedKey = settings.calculationMethod,
+                onSelect = { key ->
+                    onUpdateCalculationMethod(key)
+                    openDialog.value = null
+                },
+                onDismiss = { openDialog.value = null },
+            )
+        }
+        ChoiceDialog.MADHAB -> {
+            val options = mutableListOf<ChoiceOption>()
+            for (madhab in PrayerFormat.MADHABS) {
+                options.add(ChoiceOption(madhab.key, stringResource(madhab.labelRes), asrPreview(madhab.key)))
+            }
+            SingleChoiceDialog(
+                title = stringResource(R.string.madhab_label),
+                options = options,
+                selectedKey = settings.madhab,
+                onSelect = { key ->
+                    onUpdateMadhab(key)
+                    openDialog.value = null
+                },
+                onDismiss = { openDialog.value = null },
+            )
+        }
+        ChoiceDialog.MAGHRIB_END -> {
+            val options = mutableListOf<ChoiceOption>()
+            for (index in PrayerFormat.MAGHRIB_END_KEYS.indices) {
+                val key = PrayerFormat.MAGHRIB_END_KEYS[index]
+                options.add(ChoiceOption(key, stringResource(PrayerFormat.maghribEndLabel(key)), timeAt(previews?.maghribEndTimes, index)))
+            }
+            SingleChoiceDialog(
+                title = stringResource(R.string.maghrib_end_label),
+                options = options,
+                selectedKey = settings.maghribEndMode,
+                onSelect = { key ->
+                    onUpdateMaghribEndMode(key)
+                    openDialog.value = null
+                },
+                onDismiss = { openDialog.value = null },
+            )
+        }
+        ChoiceDialog.ISHA_END -> {
+            val options = mutableListOf<ChoiceOption>()
+            for (index in PrayerFormat.ISHA_END_KEYS.indices) {
+                val key = PrayerFormat.ISHA_END_KEYS[index]
+                options.add(ChoiceOption(key, stringResource(PrayerFormat.ishaEndLabel(key)), timeAt(previews?.ishaEndTimes, index)))
+            }
+            SingleChoiceDialog(
+                title = stringResource(R.string.isha_end_label),
+                options = options,
+                selectedKey = settings.ishaEndMode,
+                onSelect = { key ->
+                    onUpdateIshaEndMode(key)
+                    openDialog.value = null
+                },
+                onDismiss = { openDialog.value = null },
+            )
+        }
+        null -> Unit
     }
 }
 
-/**
- * Renders bold section header text
- */
+// ---------------------------------------------------------------------------------------------
+// Building blocks
+// ---------------------------------------------------------------------------------------------
+
+/** Small primary-colored section label */
 @Composable
 fun SectionHeader(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.titleMedium.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(vertical = 12.dp)
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 4.dp, top = 24.dp, bottom = 8.dp),
+    )
+}
+
+/** Tonal card grouping related settings rows; `content` is the rows, stacked vertically */
+@Composable
+private fun SettingsCard(content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column { content() }
+    }
+}
+
+@Composable
+private fun SettingsDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
     )
 }
 
 /**
- * Renders setting item using ListItem with dropdown menu selection
+ * Row showing the current choice (`value`) and an optional projected time (`detail`);
+ * tapping opens the matching picker dialog.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DropdownSettingItem(
-    label: String,
-    currentValue: String,
-    options: List<Pair<String, String>>,
-    onSelect: (String) -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val displayLabel = options.find { it.first == currentValue }?.second ?: currentValue
-
+private fun ChoiceRow(label: String, value: String, detail: String?, onClick: () -> Unit) {
     ListItem(
-        headlineContent = {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        },
+        headlineContent = { Text(label) },
         supportingContent = {
-            ExposedDropdownMenuBox(
-                expanded = expanded,
-                onExpandedChange = { expanded = !expanded },
-                modifier = Modifier.padding(top = 8.dp)
-            ) {
-                TextField(
-                    value = displayLabel,
-                    onValueChange = {},
-                    readOnly = true,
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .menuAnchor(type = ExposedDropdownMenuAnchorType.PrimaryNotEditable),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface
-                    )
-                )
+            Column {
+                Text(value, color = MaterialTheme.colorScheme.primary)
+                if (detail != null) {
+                    Text(detail, style = tabular(MaterialTheme.typography.bodySmall), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+        trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable(onClick = onClick),
+    )
+}
 
-                ExposedDropdownMenu(
-                    expanded = expanded,
-                    onDismissRequest = { expanded = false }
-                ) {
-                    for (option in options) {
-                        val key = option.first
-                        val title = option.second
-                        DropdownMenuItem(
-                            text = { Text(title) },
-                            onClick = {
-                                expanded = false
-                                onSelect(key)
+/** Discrete slider that ticks while dragging and commits once released */
+@Composable
+private fun SliderSetting(
+    title: String,
+    value: Int,
+    range: IntRange,
+    step: Int,
+    valueText: @Composable (Int) -> String,
+    onCommit: (Int) -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    // Local copy while dragging; remember(value) resets it when a new stored value arrives
+    val sliderValue = remember(value) { mutableFloatStateOf(value.toFloat()) }
+    val steps = ((range.last - range.first) / step - 1).coerceAtLeast(0)
+
+    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Text(
+                text = valueText(sliderValue.floatValue.roundToInt()),
+                style = tabular(MaterialTheme.typography.labelLarge),
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Slider(
+            value = sliderValue.floatValue,
+            onValueChange = { newValue ->
+                if (newValue.roundToInt() != sliderValue.floatValue.roundToInt()) {
+                    haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                }
+                sliderValue.floatValue = newValue
+            },
+            onValueChangeFinished = { onCommit(sliderValue.floatValue.roundToInt()) },
+            valueRange = range.first.toFloat()..range.last.toFloat(),
+            steps = steps,
+        )
+    }
+}
+
+/** Circular accent swatch with a check mark when selected */
+@Composable
+private fun ColorSwatch(color: Color, label: String, selected: Boolean, onClick: () -> Unit) {
+    val checkTint = if (color.luminance() > 0.5f) Color.Black else Color.White
+    val ring = if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(64.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(vertical = 4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(color)
+                .then(ring),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) Icon(Icons.Filled.Check, contentDescription = null, tint = checkTint)
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/** Radio list dialog for picking one option; `supporting` shows the projected time */
+@Composable
+private fun SingleChoiceDialog(
+    title: String,
+    options: List<ChoiceOption>,
+    selectedKey: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val haptics = LocalHapticFeedback.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                for (option in options) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.small)
+                            .selectable(
+                                selected = option.key == selectedKey,
+                                role = Role.RadioButton,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                                    onSelect(option.key)
+                                },
+                            )
+                            .padding(vertical = 10.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = option.key == selectedKey, onClick = null)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(option.label, style = MaterialTheme.typography.bodyLarge)
+                            if (option.supporting != null) {
+                                Text(option.supporting, style = tabular(MaterialTheme.typography.bodyMedium), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                        )
+                        }
                     }
                 }
             }
         },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.padding(vertical = 8.dp)
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
     )
 }
 
@@ -698,29 +666,23 @@ fun SettingsScreenPreview() {
         showEndTime = true,
         calculationMethod = "MuslimWorldLeague",
         madhab = "shafi",
-        themeColor = "Material You",
-        endTimeOffset = 5,
+        themeColor = "#34C759",
+        endTimeOffset = 15,
         latitude = 0.0,
         longitude = 0.0,
         hasLocation = false,
-        historyMajorView = "Matrix",
-        historyGranularity = "Monthly",
-        maghribEndMode = "TIED_TO_ISHA",
-        maghribEndCustomAngle = 14.0,
+        historyMajorView = "MATRIX",
+        historyGranularity = "MAX_DAYS",
+        maghribEndMode = "FIXED_MINUTES",
         maghribEndCustomMinutes = 90,
-        ishaEndMode = "ISLAMIC_MIDNIGHT"
+        ishaEndMode = "ISLAMIC_MIDNIGHT",
+        oneHandMode = false,
     )
-
-    val mockPreviews = NativeModels.EndOptionPreviews(
-        maghribOptions = listOf("Tied to Isha", "Red Twilight (14°)", "White Twilight (18°)", "Fixed Minutes"),
-        ishaOptions = listOf("Islamic Midnight (Sunset to Fajr)", "First Third of Night", "Astronomical Midnight (Sunset to Sunrise)", "Tied to Fajr Start")
-    )
-
-    WaqtTheme {
-        androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.background) {
+    WaqtTheme(themeKey = "#34C759") {
+        Surface(color = MaterialTheme.colorScheme.background) {
             SettingsScreenContent(
                 settings = mockSettings,
-                previews = mockPreviews,
+                previews = NativeModels.OptionPreviews(LongArray(4), LongArray(4), LongArray(2), LongArray(12), LongArray(12)),
                 contentPadding = PaddingValues(16.dp),
                 onUpdateEndTimeOffset = {},
                 onUpdateCalculationMethod = {},
@@ -731,9 +693,10 @@ fun SettingsScreenPreview() {
                 onUpdateShowStartTime = {},
                 onUpdateShowEndTime = {},
                 onUpdateThemeColor = {},
+                onUpdateOneHandMode = {},
                 onDeleteAllHistory = {},
                 onExportBackup = {},
-                onRestoreBackup = {}
+                onRestoreBackup = {},
             )
         }
     }

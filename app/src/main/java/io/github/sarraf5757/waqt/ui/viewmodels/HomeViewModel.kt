@@ -1,62 +1,52 @@
-/**
- * ViewModel managing state and logic for the home screen
- */
+// State for the Home screen: today's (or yesterday's) prayers and the exact-alarm permission hint
 
 package io.github.sarraf5757.waqt.ui.viewmodels
 
+import android.app.AlarmManager
 import android.app.Application
-
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
-
 import io.github.sarraf5757.waqt.bridge.NativeModels
 import io.github.sarraf5757.waqt.bridge.WaqtNativeBridge
-import io.github.sarraf5757.waqt.notifications.NotificationScheduler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
-class HomeViewModel(application: Application, private val waqtBridge: io.github.sarraf5757.waqt.bridge.IWaqtBridge) : AndroidViewModel(application) {
+class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
-    /**
-     * When the value of `_homeState` changes, the UI automatically redraws
-     */
     private val _homeState = MutableStateFlow<NativeModels.HomeState?>(null)
     val homeState: StateFlow<NativeModels.HomeState?> = _homeState.asStateFlow()
 
+    /** 0 = today, -1 = yesterday (the only two days the Home screen can show) */
     private val _dayOffset = MutableStateFlow(0)
     val dayOffset: StateFlow<Int> = _dayOffset.asStateFlow()
 
-    val canNavigatePrevious: StateFlow<Boolean> = _dayOffset.map { it > -1 }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
-
-    val canNavigateNext: StateFlow<Boolean> = _dayOffset.map { it < 0 }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    private val _needsExactAlarmPermission = MutableStateFlow(false)
+    val needsExactAlarmPermission: StateFlow<Boolean> = _needsExactAlarmPermission.asStateFlow()
 
     init {
         loadHomeState()
-        // Sync with preference changes from Settings screen
+        // Reload whenever a preference or a history row changes anywhere in the app
         viewModelScope.launch {
-            waqtBridge.preferenceUpdates.collect {
-                loadHomeState()
-            }
+            WaqtNativeBridge.preferenceUpdates.collect { loadHomeState() }
         }
-        // Sync with history updates
         viewModelScope.launch {
-            waqtBridge.historyUpdates.collect {
+            WaqtNativeBridge.historyUpdates.collect { loadHomeState() }
+        }
+        // Re-read once a minute so the current prayer and countdown stay accurate
+        viewModelScope.launch {
+            while (isActive) {
+                delay(60_000)
                 loadHomeState()
             }
         }
     }
 
-    /**
-     * Navigates 1 day back to view or edit yesterday's prayer records
-     */
     fun previousDay() {
         if (_dayOffset.value > -1) {
             _dayOffset.value -= 1
@@ -64,9 +54,6 @@ class HomeViewModel(application: Application, private val waqtBridge: io.github.
         }
     }
 
-    /**
-     * Navigates forward back to the present day
-     */
     fun nextDay() {
         if (_dayOffset.value < 0) {
             _dayOffset.value += 1
@@ -74,81 +61,41 @@ class HomeViewModel(application: Application, private val waqtBridge: io.github.
         }
     }
 
-    /**
-     * Triggers a JNI call to the C++ core to fetch the latest display data
-     */
-    fun loadHomeState(offset: Int = _dayOffset.value) {
-        viewModelScope.launch {
-            _homeState.value = waqtBridge.getHomeState(offset)
+    /** Fetches the selected day from the core on a background thread */
+    fun loadHomeState() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _homeState.value = WaqtNativeBridge.getHomeState(_dayOffset.value)
+            _needsExactAlarmPermission.value = isExactAlarmPermissionMissing()
         }
     }
 
-    /**
-     * Sends a UI event (checking a box) down to the C++ database
-     */
+    /** Flips completion for a prayer on the displayed day; the bridge update event reloads the state */
     fun togglePrayer(prayerId: String) {
-        val currentHomeState = _homeState.value
-        if (currentHomeState == null) {
-            return
-        }
-
-        val dateKey = currentHomeState.dateKey
-        val prayerList = currentHomeState.prayers
-
-        var foundPrayer: NativeModels.UIPrayerItem? = null
-        for (p in prayerList) {
-            if (p.id == prayerId) {
-                foundPrayer = p
-                break
+        val state = _homeState.value
+        if (state == null) return
+        for (prayer in state.prayers) {
+            if (prayer.id == prayerId) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    WaqtNativeBridge.setPrayerCompleted(state.dateKey, prayerId, !prayer.isCompleted)
+                }
+                return
             }
-        }
-
-        if (foundPrayer == null) {
-            return
-        }
-
-        val newCompletedStatus = !foundPrayer.isCompleted
-
-        // Calculate if it's on time
-        val nowSec = System.currentTimeMillis() / 1000
-        var onTimeResult = false
-        if (newCompletedStatus) {
-            if (nowSec >= foundPrayer.startTime && nowSec <= foundPrayer.endTime) {
-                onTimeResult = true
-            }
-        }
-
-        viewModelScope.launch {
-            // Write to Native SQLite
-            waqtBridge.togglePrayer(dateKey, prayerId, newCompletedStatus, onTimeResult)
-            
-            // Refresh the local state from C++
-            val newState = waqtBridge.getHomeState(_dayOffset.value)
-            _homeState.value = newState
-            
-            // Update scheduled system alarms
-            NotificationScheduler.scheduleNotifications(getApplication())
         }
     }
 
-    /**
-     * Marks a previously completed prayer as "on-time" (override)
-     */
+    /** Upgrades a late prayer to on time */
     fun markAsOnTime(prayerId: String) {
-        val currentHomeState = _homeState.value
-        if (currentHomeState == null) {
-            return
+        val state = _homeState.value
+        if (state == null) return
+        viewModelScope.launch(Dispatchers.IO) {
+            WaqtNativeBridge.markPrayerOnTime(state.dateKey, prayerId)
         }
+    }
 
-        val dateKey = currentHomeState.dateKey
-
-        viewModelScope.launch {
-            // Force isOnTime = true in SQLite
-            waqtBridge.togglePrayer(dateKey, prayerId, true, true)
-            
-            // Refresh UI
-            val newState = waqtBridge.getHomeState(_dayOffset.value)
-            _homeState.value = newState
-        }
+    private fun isExactAlarmPermissionMissing(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+        val alarmManager = getApplication<Application>().getSystemService(AlarmManager::class.java)
+        if (alarmManager == null) return false
+        return !alarmManager.canScheduleExactAlarms()
     }
 }

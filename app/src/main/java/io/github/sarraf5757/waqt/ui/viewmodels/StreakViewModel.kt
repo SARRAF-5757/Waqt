@@ -1,31 +1,69 @@
-/**
- * ViewModel managing data for multiple history visualization views and navigation
- */
+// State for the History screen: which view, which period, and the data for it
 
 package io.github.sarraf5757.waqt.ui.viewmodels
 
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.sarraf5757.waqt.bridge.NativeModels
+import io.github.sarraf5757.waqt.bridge.WaqtNativeBridge
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 import java.time.temporal.TemporalAdjusters
 
-import android.app.Application
-
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
-
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-
-import io.github.sarraf5757.waqt.bridge.NativeModels
-import io.github.sarraf5757.waqt.bridge.WaqtNativeBridge
-
 enum class MajorView { MATRIX, STATS, BAR_CHART }
+
 enum class Granularity { MAX_DAYS, MONTHLY, WEEKLY, YEARLY }
 
-class StreakViewModel(application: Application, private val waqtBridge: io.github.sarraf5757.waqt.bridge.IWaqtBridge) : AndroidViewModel(application) {
+/** Number of days shown by the "max days" matrix before Sunday alignment widens it */
+const val MAX_DAYS_SPAN = 105
+
+/** Inclusive date range for one History page */
+data class HistoryRange(val start: LocalDate, val end: LocalDate)
+
+/** Which granularities make sense for a view */
+fun granularitiesFor(view: MajorView): List<Granularity> {
+    return when (view) {
+        MajorView.MATRIX -> listOf(Granularity.MAX_DAYS, Granularity.MONTHLY)
+        MajorView.STATS, MajorView.BAR_CHART -> listOf(Granularity.WEEKLY, Granularity.MONTHLY, Granularity.YEARLY)
+    }
+}
+
+/** Sunday on or before `date` (weeks in the matrix start on Sunday) */
+fun sundayOnOrBefore(date: LocalDate): LocalDate {
+    return date.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
+}
+
+/** Date range for a granularity anchored at `date`; the matrix range always starts on a Sunday */
+fun calculateHistoryRange(granularity: Granularity, date: LocalDate): HistoryRange {
+    return when (granularity) {
+        Granularity.MAX_DAYS -> {
+            val roughStart = date.minusDays((MAX_DAYS_SPAN - 1).toLong())
+            HistoryRange(sundayOnOrBefore(roughStart), date)
+        }
+        Granularity.WEEKLY -> {
+            val start = sundayOnOrBefore(date)
+            HistoryRange(start, start.plusDays(6))
+        }
+        Granularity.MONTHLY -> HistoryRange(date.with(TemporalAdjusters.firstDayOfMonth()), date.with(TemporalAdjusters.lastDayOfMonth()))
+        Granularity.YEARLY -> HistoryRange(date.with(TemporalAdjusters.firstDayOfYear()), date.with(TemporalAdjusters.lastDayOfYear()))
+    }
+}
+
+/**
+ * Every change (view, granularity, date, history) goes through reload(), which cancels the
+ * previous load so a slow older query can never overwrite a newer result.
+ */
+class StreakViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _majorView = MutableStateFlow(MajorView.MATRIX)
     val majorView: StateFlow<MajorView> = _majorView.asStateFlow()
@@ -33,8 +71,14 @@ class StreakViewModel(application: Application, private val waqtBridge: io.githu
     private val _granularity = MutableStateFlow(Granularity.MAX_DAYS)
     val granularity: StateFlow<Granularity> = _granularity.asStateFlow()
 
-    private val _baseDate = MutableStateFlow(LocalDate.now())
-    val baseDate: StateFlow<LocalDate> = _baseDate.asStateFlow()
+    /** Today's logical (Fajr-shifted) date, refreshed from the core */
+    private var today: LocalDate = LocalDate.now()
+
+    /** The date the current page is anchored on (today until the user pages back) */
+    private var baseDate: LocalDate = LocalDate.now()
+
+    private val _range = MutableStateFlow(calculateHistoryRange(Granularity.MAX_DAYS, LocalDate.now()))
+    val range: StateFlow<HistoryRange> = _range.asStateFlow()
 
     private val _streakData = MutableStateFlow<NativeModels.StreakGridData?>(null)
     val streakData: StateFlow<NativeModels.StreakGridData?> = _streakData.asStateFlow()
@@ -48,205 +92,151 @@ class StreakViewModel(application: Application, private val waqtBridge: io.githu
     private val _isLoading = MutableStateFlow(true)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    private val _canNavigateNext = MutableStateFlow(false)
+    val canNavigateNext: StateFlow<Boolean> = _canNavigateNext.asStateFlow()
+
+    /** Handle to the running load so the next reload() can cancel it */
+    private var loadJob: Job? = null
+
     init {
-        // Load initial state from preferences
         viewModelScope.launch {
-            val prefs = withContext(Dispatchers.IO) { waqtBridge.getPreferences() }
-            if (prefs != null) {
-                // Restore the last major view (e.g., Matrix, Stats)
-                val storedMajorView = prefs.historyMajorView
-                for (mv in MajorView.entries) {
-                    if (mv.name == storedMajorView) {
-                        _majorView.value = mv
-                        break
-                    }
-                }
-
-                // Restore the last granularity (e.g., Weekly, Monthly)
-                val storedGranularity = prefs.historyGranularity
-                for (gr in Granularity.entries) {
-                    if (gr.name == storedGranularity) {
-                        _granularity.value = gr
-                        break
-                    }
-                }
-            }
+            restoreViewFromPreferences()
+            refreshToday()
+            reload()
         }
-
-        // Automatically refresh when view settings or date changes
         viewModelScope.launch {
-            combine(_majorView, _granularity, _baseDate) { mv, gr, date ->
-                Triple(mv, gr, date)
-            }.collect { data ->
-                val mv = data.first
-                val gr = data.second
-                val date = data.third
-                updateDateLabel(mv, gr, date)
-                loadData(mv, gr, date)
-            }
-        }
-
-        // Reactively refresh in background whenever history or preferences change
-        viewModelScope.launch {
-            waqtBridge.historyUpdates.collect {
-                loadData(_majorView.value, _granularity.value, _baseDate.value)
+            WaqtNativeBridge.historyUpdates.collect {
+                refreshToday()
+                reload()
             }
         }
         viewModelScope.launch {
-            waqtBridge.preferenceUpdates.collect {
-                loadData(_majorView.value, _granularity.value, _baseDate.value)
+            WaqtNativeBridge.preferenceUpdates.collect {
+                refreshToday()
+                reload()
             }
         }
     }
 
-    private fun updateDateLabel(mv: MajorView, gr: Granularity, date: LocalDate) {
-        _dateLabel.value = when (mv) {
-            MajorView.MATRIX -> {
-                if (gr == Granularity.MONTHLY) date.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
-                else ""
-            }
-            MajorView.STATS, MajorView.BAR_CHART -> {
-                when (gr) {
-                    Granularity.WEEKLY -> {
-                        val start = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
-                        val end = start.plusDays(6)
-                        "${start.format(DateTimeFormatter.ofPattern("MMM d"))} - ${end.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))}"
-                    }
-                    Granularity.MONTHLY -> date.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
-                    Granularity.YEARLY -> date.format(DateTimeFormatter.ofPattern("yyyy"))
-                    else -> ""
-                }
-            }
+    private suspend fun restoreViewFromPreferences() {
+        val prefs = withContext(Dispatchers.IO) { WaqtNativeBridge.getPreferences() }
+        if (prefs == null) return
+        for (view in MajorView.entries) {
+            if (view.name == prefs.historyMajorView) _majorView.value = view
+        }
+        for (granularity in Granularity.entries) {
+            if (granularity.name == prefs.historyGranularity) _granularity.value = granularity
         }
     }
 
-    private fun loadData(mv: MajorView, gr: Granularity, date: LocalDate) {
-        viewModelScope.launch {
-            // Only show full-screen loading on first load
-            if (_streakData.value == null && _statsData.value == null) {
-                _isLoading.value = true
-            }
-
-            val range = calculateRange(mv, gr, date)
-            val startStr = range.first.format(DateTimeFormatter.ISO_LOCAL_DATE)
-            val endStr = range.second.format(DateTimeFormatter.ISO_LOCAL_DATE)
-
-            withContext(Dispatchers.IO) {
-                when (mv) {
-                    MajorView.MATRIX -> {
-                        _streakData.value = waqtBridge.getRangeGridData(startStr, endStr)
-                        _statsData.value = null
-                    }
-                    MajorView.STATS, MajorView.BAR_CHART -> {
-                        _statsData.value = waqtBridge.getRangeStats(startStr, endStr)
-                        _streakData.value = null
-                    }
-                }
-            }
-            _isLoading.value = false
+    /** Reads today's date key from the core so History agrees with Home after midnight */
+    private suspend fun refreshToday() {
+        val homeState = withContext(Dispatchers.IO) { WaqtNativeBridge.getHomeState(0) }
+        if (homeState == null) return
+        val newToday: LocalDate
+        try {
+            newToday = LocalDate.parse(homeState.dateKey)
+        } catch (e: DateTimeParseException) {
+            return
+        }
+        if (newToday != today) {
+            val wasOnToday = !baseDate.isBefore(today)
+            today = newToday
+            if (wasOnToday) baseDate = newToday   // follow the calendar when the user was looking at today
         }
     }
 
-    private fun calculateRange(mv: MajorView, gr: Granularity, date: LocalDate): Pair<LocalDate, LocalDate> {
-        return when (mv) {
-            MajorView.MATRIX -> {
-                if (gr == Granularity.MONTHLY) {
-                    val start = date.with(TemporalAdjusters.firstDayOfMonth())
-                    val end = date.with(TemporalAdjusters.lastDayOfMonth())
-                    start to end
-                } else {
-                    // 105-day block navigation
-                    val end = date
-                    val start = end.minusDays(104)
-                    start to end
+    /** Cancels any running load and starts one for the current view, granularity, and date */
+    private fun reload() {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch { loadData() }
+    }
+
+    private suspend fun loadData() {
+        val view = _majorView.value
+        val granularity = _granularity.value
+        if (_streakData.value == null && _statsData.value == null) _isLoading.value = true
+
+        val range = calculateHistoryRange(granularity, baseDate)
+        _range.value = range
+        _dateLabel.value = formatLabel(granularity, range)
+        _canNavigateNext.value = computeCanNavigateNext(granularity)
+
+        val start = range.start.format(DateTimeFormatter.ISO_LOCAL_DATE)
+        val end = range.end.format(DateTimeFormatter.ISO_LOCAL_DATE)
+        withContext(Dispatchers.IO) {
+            when (view) {
+                MajorView.MATRIX -> {
+                    _streakData.value = WaqtNativeBridge.getRangeGridData(start, end)
+                    _statsData.value = null
+                }
+                MajorView.STATS, MajorView.BAR_CHART -> {
+                    _statsData.value = WaqtNativeBridge.getRangeStats(start, end)
+                    _streakData.value = null
                 }
             }
-            MajorView.STATS, MajorView.BAR_CHART -> {
-                when (gr) {
-                    Granularity.WEEKLY -> {
-                        val start = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
-                        val end = start.plusDays(6)
-                        start to end
-                    }
-                    Granularity.MONTHLY -> {
-                        val start = date.with(TemporalAdjusters.firstDayOfMonth())
-                        val end = date.with(TemporalAdjusters.lastDayOfMonth())
-                        start to end
-                    }
-                    Granularity.YEARLY -> {
-                        val start = date.with(TemporalAdjusters.firstDayOfYear())
-                        val end = date.with(TemporalAdjusters.lastDayOfYear())
-                        start to end
-                    }
-                    else -> date to date
-                }
-            }
+        }
+        _isLoading.value = false
+    }
+
+    /** True while the page can move forward without going past today */
+    private fun computeCanNavigateNext(granularity: Granularity): Boolean {
+        return when (granularity) {
+            Granularity.MAX_DAYS -> baseDate.isBefore(today)
+            Granularity.WEEKLY -> sundayOnOrBefore(baseDate).isBefore(sundayOnOrBefore(today))
+            Granularity.MONTHLY -> baseDate.withDayOfMonth(1).isBefore(today.withDayOfMonth(1))
+            Granularity.YEARLY -> baseDate.year < today.year
         }
     }
 
-    val canNavigateNext: StateFlow<Boolean> = combine(_granularity, _baseDate) { gr, date ->
-        val today = LocalDate.now()
-        var canGoNext = false
-        
-        if (gr == Granularity.MAX_DAYS) {
-            canGoNext = date.isBefore(today)
-        } else if (gr == Granularity.MONTHLY) {
-            val currentMonth = today.with(TemporalAdjusters.firstDayOfMonth())
-            val dateMonth = date.with(TemporalAdjusters.firstDayOfMonth())
-            canGoNext = dateMonth.isBefore(currentMonth)
-        } else if (gr == Granularity.WEEKLY) {
-            val currentWeekStart = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
-            val dateWeekStart = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
-            canGoNext = dateWeekStart.isBefore(currentWeekStart)
-        } else if (gr == Granularity.YEARLY) {
-            canGoNext = date.year < today.year
-        }
-        
-        canGoNext
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
-
-    fun setMajorView(mv: MajorView) {
-        _majorView.value = mv
-        waqtBridge.updatePreference("historyMajorView", mv.name)
-
-        // Sync granularity to valid options for the major view
-        when (mv) {
-            MajorView.MATRIX -> {
-                if (_granularity.value == Granularity.WEEKLY || _granularity.value == Granularity.YEARLY) {
-                    setGranularity(Granularity.MAX_DAYS)
-                }
-            }
-            MajorView.STATS, MajorView.BAR_CHART -> {
-                if (_granularity.value == Granularity.MAX_DAYS) {
-                    setGranularity(Granularity.WEEKLY)
-                }
-            }
+    /** Human-readable period label; the device locale decides month names */
+    private fun formatLabel(granularity: Granularity, range: HistoryRange): String {
+        return when (granularity) {
+            Granularity.MAX_DAYS, Granularity.WEEKLY ->
+                range.start.format(DateTimeFormatter.ofPattern("MMM d")) + " – " + range.end.format(DateTimeFormatter.ofPattern("MMM d, yyyy"))
+            Granularity.MONTHLY -> range.start.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
+            Granularity.YEARLY -> range.start.format(DateTimeFormatter.ofPattern("yyyy"))
         }
     }
 
-    fun setGranularity(gr: Granularity) {
-        _granularity.value = gr
-        waqtBridge.updatePreference("historyGranularity", gr.name)
+    fun setMajorView(view: MajorView) {
+        _majorView.value = view
+        val allowed = granularitiesFor(view)
+        if (_granularity.value !in allowed) {
+            _granularity.value = allowed[0]
+            viewModelScope.launch(Dispatchers.IO) { WaqtNativeBridge.updatePreference("historyGranularity", allowed[0].name) }
+        }
+        viewModelScope.launch(Dispatchers.IO) { WaqtNativeBridge.updatePreference("historyMajorView", view.name) }
+        reload()
+    }
+
+    fun setGranularity(granularity: Granularity) {
+        _granularity.value = granularity
+        viewModelScope.launch(Dispatchers.IO) { WaqtNativeBridge.updatePreference("historyGranularity", granularity.name) }
+        reload()
     }
 
     fun next() {
-        if (!canNavigateNext.value) return
-        val today = LocalDate.now()
-        val nextDate = when (_granularity.value) {
-            Granularity.MAX_DAYS -> _baseDate.value.plusDays(105).let { if (it.isAfter(today)) today else it }
-            Granularity.MONTHLY -> _baseDate.value.plusMonths(1)
-            Granularity.WEEKLY -> _baseDate.value.plusWeeks(1)
-            Granularity.YEARLY -> _baseDate.value.plusYears(1)
+        if (!_canNavigateNext.value) return
+        baseDate = when (_granularity.value) {
+            Granularity.MAX_DAYS -> {
+                val candidate = baseDate.plusDays(MAX_DAYS_SPAN.toLong())
+                if (candidate.isAfter(today)) today else candidate
+            }
+            Granularity.WEEKLY -> baseDate.plusWeeks(1)
+            Granularity.MONTHLY -> baseDate.plusMonths(1)
+            Granularity.YEARLY -> baseDate.plusYears(1)
         }
-        _baseDate.value = nextDate
+        reload()
     }
 
     fun previous() {
-        _baseDate.value = when (_granularity.value) {
-            Granularity.MAX_DAYS -> _baseDate.value.minusDays(105)
-            Granularity.MONTHLY -> _baseDate.value.minusMonths(1)
-            Granularity.WEEKLY -> _baseDate.value.minusWeeks(1)
-            Granularity.YEARLY -> _baseDate.value.minusYears(1)
+        baseDate = when (_granularity.value) {
+            Granularity.MAX_DAYS -> baseDate.minusDays(MAX_DAYS_SPAN.toLong())
+            Granularity.WEEKLY -> baseDate.minusWeeks(1)
+            Granularity.MONTHLY -> baseDate.minusMonths(1)
+            Granularity.YEARLY -> baseDate.minusYears(1)
         }
+        reload()
     }
 }

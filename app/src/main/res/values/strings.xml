@@ -1,39 +1,80 @@
 <resources>
     <string name="app_name">Waqt</string>
+    <string name="back">Back</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
+    <string name="time_unknown">--:--</string>
 
-    <!-- Home Screen -->
-    <string name="waqt_logo_desc">Waqt Logo</string>
+    <!-- Prayer names (IDs come from the C++ core) -->
+    <string name="prayer_fajr">Fajr</string>
+    <string name="prayer_dhuhr">Dhuhr</string>
+    <string name="prayer_asr">Asr</string>
+    <string name="prayer_maghrib">Maghrib</string>
+    <string name="prayer_isha">Isha</string>
+
+    <!-- Notifications -->
+    <string name="notif_start_title">It\'s time for %1$s</string>
+    <string name="notif_end_title">%1$s time is ending in %2$d minutes</string>
+
+    <!-- Home -->
+    <string name="waqt_logo_desc">Waqt logo</string>
     <string name="day_today">Today</string>
     <string name="day_yesterday">Yesterday</string>
     <string name="nav_previous_day">Previous day</string>
     <string name="nav_next_day">Next day</string>
     <string name="prayer_time_separator">—</string>
-    <string name="uncheck_prayer_title">Undo Prayer</string>
-    <string name="uncheck_prayer_message">Are you sure you want to uncheck %1$s? This will remove the on-time record of this prayer from the history.</string>
+    <string name="now_label">Now</string>
+    <string name="ends_in">Ends in %1$s</string>
+    <string name="countdown_hours_minutes">%1$dh %2$dm</string>
+    <string name="countdown_minutes">%1$dm</string>
+    <string name="late_indicator_desc">Prayed late. Tap to mark as on time.</string>
+    <string name="uncheck_prayer_title">Undo prayer</string>
+    <string name="uncheck_prayer_message">Uncheck %1$s? This removes its on-time record from your history.</string>
     <string name="confirm_uncheck">Uncheck</string>
-    <string name="mark_on_time_title">Mark Prayer as On-Time</string>
-    <string name="mark_on_time_message">Prayed on time but forgot to check?</string>
-    <string name="confirm_mark_on_time">Confirm</string>
+    <string name="mark_on_time_title">Mark as on time</string>
+    <string name="mark_on_time_message">Prayed on time but forgot to check it off?</string>
+    <string name="confirm_mark_on_time">Mark on time</string>
+    <string name="exact_alarm_title">Allow exact alarms</string>
+    <string name="exact_alarm_message">Waqt needs exact alarms so reminders arrive on time.</string>
+    <string name="exact_alarm_action">Allow</string>
 
-    <!-- Settings Screen -->
+    <!-- Settings -->
     <string name="settings_title">Settings</string>
     <string name="section_notifications">Notifications</string>
-    <string name="end_time_reminder_label">Waqt end time reminder (minutes before)</string>
-    <string name="section_prayer_times">Prayer Times</string>
-    <string name="calculation_method_label">Calculation Method</string>
-    <string name="madhab_label">Madhab (Asr Shadow)</string>
+    <string name="end_time_reminder_label">Remind me before waqt ends</string>
+    <string name="reminder_off">Off</string>
+    <string name="minutes_value">%1$d min</string>
+    <string name="section_prayer_times">Prayer times</string>
+    <string name="calculation_method_label">Calculation method</string>
+    <string name="madhab_label">Asr shadow (madhab)</string>
+    <string name="maghrib_end_label">Maghrib ends</string>
+    <string name="isha_end_label">Isha ends</string>
+    <string name="maghrib_fixed_minutes_label">Minutes after Maghrib</string>
+    <string name="maghrib_end_tied_to_isha">When Isha begins</string>
+    <string name="maghrib_end_red_twilight">Red twilight (14°)</string>
+    <string name="maghrib_end_white_twilight">White twilight (18°)</string>
+    <string name="maghrib_end_fixed_minutes">Fixed minutes after Maghrib</string>
+    <string name="isha_end_islamic_midnight">Islamic midnight (sunset to Fajr)</string>
+    <string name="isha_end_first_third">First third of the night</string>
+    <string name="isha_end_astronomical_midnight">Astronomical midnight (sunset to sunrise)</string>
+    <string name="isha_end_fajr_start">When Fajr begins</string>
     <string name="section_appearance">Appearance</string>
-    <string name="time_display_label">Time Display</string>
-    <string name="start_time">Start Time</string>
-    <string name="end_time">End Time</string>
+    <string name="time_display_label">Show on prayer cards</string>
+    <string name="start_time">Start time</string>
+    <string name="end_time">End time</string>
+    <string name="theme_color_label">Accent color</string>
+    <string name="one_hand_mode_label">One-hand mode</string>
+    <string name="one_hand_mode_desc">Moves controls to the bottom of the screen</string>
+    <string name="preview_asr_begins">Asr begins %1$s</string>
+    <string name="preview_fajr_isha">Fajr %1$s · Isha %2$s</string>
     <string name="material_you">Material You</string>
 
-    <!-- Backup and Restore -->
-    <string name="section_backup_restore">Backup &amp; Restore</string>
-    <string name="export_backup_btn">EXPORT BACKUP</string>
-    <string name="restore_backup_btn">RESTORE BACKUP</string>
-    <string name="restore_confirm_title">Restore Prayer History</string>
-    <string name="restore_confirm_message">This backup contains %1$d prayer records.\n\nRestoring will destructively replace all current prayer history with the records in this file. This action cannot be undone.</string>
+    <!-- Backup and restore -->
+    <string name="section_backup_restore">Backup &amp; restore</string>
+    <string name="export_backup_btn">Export backup</string>
+    <string name="restore_backup_btn">Restore backup</string>
+    <string name="restore_confirm_title">Restore prayer history</string>
+    <string name="restore_confirm_message">This backup contains %1$d prayer records.\n\nRestoring replaces all current prayer history with the records in this file. This cannot be undone.</string>
     <string name="restore">Restore</string>
     <string name="export_success">Exported %1$d prayer records</string>
     <string name="export_empty">No prayer records to export</string>
@@ -41,14 +82,13 @@
     <string name="restore_success">Restored %1$d prayer records</string>
     <string name="restore_failed_invalid">Invalid or corrupted backup file</string>
 
-    <string name="section_danger_zone">Danger Zone</string>
-    <string name="delete_all_records_btn">DELETE ALL RECORDS</string>
+    <!-- Danger zone -->
+    <string name="section_danger_zone">Danger zone</string>
+    <string name="delete_all_records_btn">Delete all records</string>
     <string name="delete_all_records_dialog_title">Delete all records</string>
-    <string name="delete_all_records_dialog_text">Are you sure you want to delete all prayer time history recorded so far? This action cannot be undone.</string>
-    <string name="delete">Delete</string>
-    <string name="cancel">Cancel</string>
+    <string name="delete_all_records_dialog_text">Delete every prayer recorded so far? Your settings are kept. This cannot be undone.</string>
 
-    <!-- Calculation Methods -->
+    <!-- Calculation methods -->
     <string name="calc_moonsighting_committee">Moonsighting Committee Worldwide</string>
     <string name="calc_muslim_world_league">Muslim World League</string>
     <string name="calc_egyptian">Egyptian General Authority of Survey</string>
@@ -62,12 +102,27 @@
     <string name="calc_turkey">Turkey</string>
     <string name="calc_tehran">Tehran</string>
 
-    <!-- Madhab Options -->
-    <string name="madhab_shafi">Shafi/Maliki/Hanbali</string>
+    <!-- Madhab -->
+    <string name="madhab_shafi">Shafi, Maliki, Hanbali</string>
     <string name="madhab_hanafi">Hanafi</string>
 
-    <!-- Streak Screen -->
+    <!-- History -->
     <string name="streak_title">Streak</string>
+    <string name="view_matrix">Matrix</string>
+    <string name="view_stats">Stats</string>
+    <string name="view_bar_chart">Bars</string>
+    <string name="granularity_max_days">15 weeks</string>
+    <string name="granularity_monthly">Month</string>
+    <string name="granularity_weekly">Week</string>
+    <string name="granularity_yearly">Year</string>
+    <string name="nav_previous_period">Previous period</string>
+    <string name="nav_next_period">Next period</string>
+    <string name="stat_on_time">On time</string>
+    <string name="stat_late">Late</string>
+    <string name="stat_missed">Missed</string>
+    <string name="stat_count_on_time">%1$d on time</string>
+    <string name="stat_count_late">%1$d late</string>
+    <string name="stat_count_missed">%1$d missed</string>
     <string-array name="weekday_letters">
         <item>S</item>
         <item>M</item>
@@ -78,7 +133,8 @@
         <item>S</item>
     </string-array>
 
-    <!-- Theme Colors -->
+    <!-- Theme colors -->
+    <string name="color_gray">Gray</string>
     <string name="color_blue">Blue</string>
     <string name="color_green">Green</string>
     <string name="color_purple">Purple</string>
@@ -90,4 +146,5 @@
     <string name="nav_home">Home</string>
     <string name="nav_history">History</string>
     <string name="nav_settings">Settings</string>
+
 </resources>

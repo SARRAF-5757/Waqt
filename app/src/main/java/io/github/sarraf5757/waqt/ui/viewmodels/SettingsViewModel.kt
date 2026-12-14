@@ -1,276 +1,256 @@
-/**
- * ViewModel managing user settings and preferences
- */
+// State for the Settings screen: preferences, option previews, and backup/restore
 
 package io.github.sarraf5757.waqt.ui.viewmodels
 
 import android.app.Application
 import android.net.Uri
-
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-
+import io.github.sarraf5757.waqt.R
+import io.github.sarraf5757.waqt.bridge.NativeModels
+import io.github.sarraf5757.waqt.bridge.WaqtNativeBridge
+import io.github.sarraf5757.waqt.ui.PrayerFormat
+import io.github.sarraf5757.waqt.ui.theme.LEGACY_THEME_KEY_DYNAMIC
+import io.github.sarraf5757.waqt.ui.theme.THEME_KEY_DYNAMIC
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
 
-import io.github.sarraf5757.waqt.R
-import io.github.sarraf5757.waqt.bridge.NativeModels
-import io.github.sarraf5757.waqt.bridge.WaqtNativeBridge
-import io.github.sarraf5757.waqt.notifications.NotificationScheduler
-
-class SettingsViewModel(application: Application, private val waqtBridge: io.github.sarraf5757.waqt.bridge.IWaqtBridge) : AndroidViewModel(application) {
+/**
+ * Pattern used by every ViewModel here: a private MutableStateFlow (`_x`) the ViewModel writes,
+ * exposed as a read-only StateFlow (`x`) the screen observes. Think private member + const getter.
+ * `viewModelScope.launch { }` starts a coroutine (lightweight background task) tied to this
+ * ViewModel's lifetime; `Dispatchers.IO` moves it onto a worker thread.
+ */
+class SettingsViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _prefs = MutableStateFlow<NativeModels.PreferenceSettings?>(null)
     val prefs: StateFlow<NativeModels.PreferenceSettings?> = _prefs.asStateFlow()
 
-    private val _endOptionPreviews = MutableStateFlow<NativeModels.EndOptionPreviews?>(null)
-    val endOptionPreviews: StateFlow<NativeModels.EndOptionPreviews?> = _endOptionPreviews.asStateFlow()
+    /** Projected times shown next to each option in the pickers */
+    private val _optionPreviews = MutableStateFlow<NativeModels.OptionPreviews?>(null)
+    val optionPreviews: StateFlow<NativeModels.OptionPreviews?> = _optionPreviews.asStateFlow()
 
     private val _pendingRestorePayload = MutableStateFlow<NativeModels.HistoryBackupPayload?>(null)
     val pendingRestorePayload: StateFlow<NativeModels.HistoryBackupPayload?> = _pendingRestorePayload.asStateFlow()
 
+    /** One-shot feedback shown as a toast; set back to null once displayed */
     private val _userMessage = MutableStateFlow<String?>(null)
     val userMessage: StateFlow<String?> = _userMessage.asStateFlow()
 
+    /** Message type decides which haptic the screen plays */
+    private val _userMessageIsError = MutableStateFlow(false)
+    val userMessageIsError: StateFlow<Boolean> = _userMessageIsError.asStateFlow()
+
+    private val appVersion: String = readAppVersion(application)
+
+    /** One JSON codec for export and import (building it per call is slow) */
+    private val backupJson = Json {
+        prettyPrint = true
+        ignoreUnknownKeys = true
+    }
+
     init {
         loadPreferences()
+        viewModelScope.launch {
+            // Runs the block every time the bridge emits; never returns on its own
+            WaqtNativeBridge.preferenceUpdates.collect { loadPreferences() }
+        }
     }
 
-    /**
-     * Reads latest preference settings from storage
-     */
+    /** Reads preferences and previews; migrates the legacy "Material You" theme key once */
     fun loadPreferences() {
-        viewModelScope.launch {
-            val settings = waqtBridge.getPreferences()
-            _prefs.value = settings
-            
-            val previews = waqtBridge.getEndOptionPreviews()
-            _endOptionPreviews.value = previews
+        viewModelScope.launch(Dispatchers.IO) {
+            val settings = WaqtNativeBridge.getPreferences()
+            if (settings != null && settings.themeColor == LEGACY_THEME_KEY_DYNAMIC) {
+                // Writing the new key emits preferenceUpdates, which calls loadPreferences() again
+                WaqtNativeBridge.updatePreference("themeColor", THEME_KEY_DYNAMIC)
+            } else {
+                _prefs.value = settings
+                _optionPreviews.value = WaqtNativeBridge.getOptionPreviews()
+            }
         }
     }
 
-    /**
-     * Updates preference and reschedules notification queue
-     */
-    fun updateEndTimeOffset(offsetStr: String) {
-        val numericOnly = offsetStr.replace(Regex("[^0-9]"), "")
-        val parsedInt = numericOnly.toIntOrNull()
-        
-        var finalOffset = 15
-        if (parsedInt != null) {
-            finalOffset = parsedInt
-        }
-        
-        // Clamp between 0 and 120 minutes
-        if (finalOffset < 0) finalOffset = 0
-        if (finalOffset > 120) finalOffset = 120
-        
-        waqtBridge.updatePreference("endTimeOffset", finalOffset.toString())
-        loadPreferences()
-        NotificationScheduler.scheduleNotifications(getApplication())
+    private fun write(key: String, value: String) {
+        viewModelScope.launch(Dispatchers.IO) { WaqtNativeBridge.updatePreference(key, value) }
     }
 
-    /**
-     * Updates Maghrib end calculation mode and reschedules notifications
-     */
-    fun updateMaghribEndMode(mode: String) {
-        waqtBridge.updatePreference("maghribEndMode", mode)
-        loadPreferences()
-        NotificationScheduler.scheduleNotifications(getApplication())
+    fun updateEndTimeOffset(minutes: Int) {
+        write("endTimeOffset", minutes.coerceIn(0, 120).toString())
     }
 
-    /**
-     * Updates custom minute duration for fixed Maghrib end and reschedules notifications
-     */
-    fun updateMaghribEndCustomMinutes(minutesStr: String) {
-        val numericOnly = minutesStr.replace(Regex("[^0-9]"), "")
-        val parsedInt = numericOnly.toIntOrNull() ?: 90
-        waqtBridge.updatePreference("maghribEndCustomMinutes", parsedInt.toString())
-        loadPreferences()
-        NotificationScheduler.scheduleNotifications(getApplication())
+    fun updateMaghribEndMode(key: String) {
+        write("maghribEndMode", key)
     }
 
-    /**
-     * Updates Isha end calculation mode and reschedules notifications
-     */
-    fun updateIshaEndMode(mode: String) {
-        waqtBridge.updatePreference("ishaEndMode", mode)
-        loadPreferences()
-        NotificationScheduler.scheduleNotifications(getApplication())
+    fun updateMaghribEndCustomMinutes(minutes: Int) {
+        write("maghribEndCustomMinutes", minutes.coerceIn(10, 180).toString())
     }
 
-    /**
-     * Updates preference, recalculates prayer times, and reschedules notifications
-     */
-    fun updateCalculationMethod(method: String) {
-        waqtBridge.updatePreference("calculationMethod", method)
-        loadPreferences()
-        NotificationScheduler.scheduleNotifications(getApplication())
+    fun updateIshaEndMode(key: String) {
+        write("ishaEndMode", key)
     }
 
-    /**
-     * Updates Asr calculation preference and reschedules notifications
-     */
-    fun updateMadhab(madhab: String) {
-        waqtBridge.updatePreference("madhab", madhab)
-        loadPreferences()
-        NotificationScheduler.scheduleNotifications(getApplication())
+    fun updateCalculationMethod(key: String) {
+        write("calculationMethod", key)
     }
 
-    /**
-     * Persists preference setting
-     */
+    fun updateMadhab(key: String) {
+        write("madhab", key)
+    }
+
     fun updateShowStartTime(show: Boolean) {
-        val valueString = if (show) {
-            "true"
-        } else {
-            "false"
-        }
-        waqtBridge.updatePreference("showStartTime", valueString)
-        loadPreferences()
+        write("showStartTime", show.toString())
     }
 
-    /**
-     * Persists preference setting
-     */
     fun updateShowEndTime(show: Boolean) {
-        val valueString = if (show) {
-            "true"
-        } else {
-            "false"
-        }
-        waqtBridge.updatePreference("showEndTime", valueString)
-        loadPreferences()
+        write("showEndTime", show.toString())
     }
 
-    /**
-     * Persists dynamic theme or custom accent color choice
-     */
-    fun updateThemeColor(color: String) {
-        waqtBridge.updatePreference("themeColor", color)
-        loadPreferences()
+    fun updateThemeColor(key: String) {
+        write("themeColor", key)
     }
 
-    /**
-     * Wipes all prayer completion history records. Preserves settings
-     */
+    fun updateOneHandMode(enabled: Boolean) {
+        write("oneHandMode", enabled.toString())
+    }
+
+    /** Wipes history only; settings are kept */
     fun deleteAllHistory() {
-        viewModelScope.launch {
-            waqtBridge.deleteAllHistory()
-            NotificationScheduler.scheduleNotifications(getApplication())
-        }
+        viewModelScope.launch(Dispatchers.IO) { WaqtNativeBridge.deleteAllHistory() }
     }
 
-    /**
-     * Exports prayer history records to the specified destination URI as JSON
-     */
+    /** Writes all history as JSON to the document the user picked */
     fun exportBackup(uri: Uri) {
         viewModelScope.launch {
-            try {
-                val records = withContext(Dispatchers.IO) {
-                    waqtBridge.getAllHistory()
+            val records = withContext(Dispatchers.IO) { WaqtNativeBridge.getAllHistory() }
+            if (records.isEmpty()) {
+                postMessage(R.string.export_empty, isError = true)
+            } else {
+                val payload = NativeModels.HistoryBackupPayload(appVersion = appVersion, totalRecords = records.size, history = records)
+                val jsonString = backupJson.encodeToString(NativeModels.HistoryBackupPayload.serializer(), payload)
+                val written = withContext(Dispatchers.IO) { writeTextToUri(uri, jsonString) }
+                if (written) {
+                    postMessage(R.string.export_success, records.size)
+                } else {
+                    postMessage(R.string.export_failed, isError = true)
                 }
-
-                if (records.isEmpty()) {
-                    _userMessage.value = getApplication<Application>().getString(R.string.export_empty)
-                    return@launch
-                }
-
-                val payload = NativeModels.HistoryBackupPayload(
-                    history = records,
-                    totalRecords = records.size
-                )
-
-                val json = Json { prettyPrint = true }
-                val jsonString = json.encodeToString(payload)
-
-                withContext(Dispatchers.IO) {
-                    val outputStream = getApplication<Application>().contentResolver.openOutputStream(uri)
-                        ?: throw IllegalArgumentException("Cannot open output stream")
-                    outputStream.bufferedWriter().use { it.write(jsonString) }
-                }
-
-                _userMessage.value = getApplication<Application>().getString(R.string.export_success, records.size)
-            } catch (e: Exception) {
-                _userMessage.value = getApplication<Application>().getString(R.string.export_failed)
             }
         }
     }
 
-    /**
-     * Reads and parses a backup file, showing confirmation dialog if valid
-     */
+    /** Parses and validates a backup file, then asks for confirmation via pendingRestorePayload */
     fun prepareRestore(uri: Uri) {
         viewModelScope.launch {
-            try {
-                val jsonString = withContext(Dispatchers.IO) {
-                    val inputStream = getApplication<Application>().contentResolver.openInputStream(uri)
-                        ?: throw IllegalArgumentException("Cannot open input stream")
-                    inputStream.bufferedReader().use { it.readText() }
+            val jsonString = withContext(Dispatchers.IO) { readTextFromUri(uri) }
+            val payload = if (jsonString == null) null else parseBackup(jsonString)
+            if (payload == null) {
+                postMessage(R.string.restore_failed_invalid, isError = true)
+            } else {
+                val validRecords = mutableListOf<NativeModels.PrayerHistoryRecord>()
+                for (record in payload.history) {
+                    if (isValidRecord(record)) validRecords.add(record)
                 }
-
-                val json = Json { ignoreUnknownKeys = true }
-                val payload = json.decodeFromString<NativeModels.HistoryBackupPayload>(jsonString)
-
-                val validPrayers = setOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
-                val validRecords = payload.history.filter { record ->
-                    val isValidDate = try {
-                        java.time.LocalDate.parse(record.dateKey)
-                        true
-                    } catch (_: Exception) {
-                        false
-                    }
-                    isValidDate && validPrayers.contains(record.prayerId)
-                }
-
                 if (validRecords.isEmpty() && payload.history.isNotEmpty()) {
-                    _userMessage.value = getApplication<Application>().getString(R.string.restore_failed_invalid)
-                    return@launch
+                    postMessage(R.string.restore_failed_invalid, isError = true)
+                } else {
+                    // copy() = same payload with only the named fields changed (data class feature)
+                    _pendingRestorePayload.value = payload.copy(history = validRecords, totalRecords = validRecords.size)
                 }
-
-                val validatedPayload = payload.copy(history = validRecords, totalRecords = validRecords.size)
-                _pendingRestorePayload.value = validatedPayload
-            } catch (e: Exception) {
-                _userMessage.value = getApplication<Application>().getString(R.string.restore_failed_invalid)
             }
         }
     }
 
-    /**
-     * Confirms destructive restore of prayer history records from the parsed payload
-     */
+    /** Replaces all history with the confirmed payload */
     fun confirmRestore(payload: NativeModels.HistoryBackupPayload) {
         viewModelScope.launch {
-            val success = withContext(Dispatchers.IO) {
-                waqtBridge.replaceAllHistory(payload.history)
-            }
+            val ok = withContext(Dispatchers.IO) { WaqtNativeBridge.replaceAllHistory(payload.history) }
             _pendingRestorePayload.value = null
-            if (success) {
-                NotificationScheduler.scheduleNotifications(getApplication())
-                _userMessage.value = getApplication<Application>().getString(R.string.restore_success, payload.history.size)
+            if (ok) {
+                postMessage(R.string.restore_success, payload.history.size)
             } else {
-                _userMessage.value = getApplication<Application>().getString(R.string.restore_failed_invalid)
+                postMessage(R.string.restore_failed_invalid, isError = true)
             }
         }
     }
 
-    /**
-     * Dismisses the restore confirmation dialog
-     */
     fun dismissRestoreDialog() {
         _pendingRestorePayload.value = null
     }
 
-    /**
-     * Clears user feedback message after display
-     */
     fun clearUserMessage() {
         _userMessage.value = null
+    }
+
+    /** `vararg args` works like a variadic format call: getString(resId, args...) */
+    private fun postMessage(resId: Int, vararg args: Any, isError: Boolean = false) {
+        _userMessageIsError.value = isError
+        _userMessage.value = getApplication<Application>().getString(resId, *args)
+    }
+
+    private fun isValidRecord(record: NativeModels.PrayerHistoryRecord): Boolean {
+        try {
+            LocalDate.parse(record.dateKey)
+        } catch (e: DateTimeParseException) {
+            return false
+        }
+        return record.prayerId in PrayerFormat.PRAYER_IDS
+    }
+
+    /** Decodes a backup JSON string; null when it is not a valid backup */
+    private fun parseBackup(jsonString: String): NativeModels.HistoryBackupPayload? {
+        return try {
+            backupJson.decodeFromString(NativeModels.HistoryBackupPayload.serializer(), jsonString)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** Writes `text` to the document at `uri`; false on any IO failure */
+    private fun writeTextToUri(uri: Uri, text: String): Boolean {
+        return try {
+            val output = getApplication<Application>().contentResolver.openOutputStream(uri)
+            if (output == null) {
+                false
+            } else {
+                // `use` closes the writer when the block ends, like an RAII guard
+                output.bufferedWriter().use { writer -> writer.write(text) }
+                true
+            }
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Reads the whole document at `uri` as text; null on any IO failure */
+    private fun readTextFromUri(uri: Uri): String? {
+        return try {
+            val input = getApplication<Application>().contentResolver.openInputStream(uri)
+            if (input == null) {
+                null
+            } else {
+                input.bufferedReader().use { reader -> reader.readText() }
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** versionName from the manifest, or empty if it cannot be read */
+    private fun readAppVersion(application: Application): String {
+        return try {
+            val info = application.packageManager.getPackageInfo(application.packageName, 0)
+            val versionName: String? = info.versionName
+            if (versionName == null) "" else versionName
+        } catch (e: Exception) {
+            ""
+        }
     }
 }

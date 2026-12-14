@@ -1,116 +1,63 @@
-// Configures Material 3 theme with dynamic and custom color support
+// Material 3 theme: dynamic color on Android 12+, seed-based Material You style schemes otherwise
 
 package io.github.sarraf5757.waqt.ui.theme
 
 import android.os.Build
-
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.graphics.toColorInt
+import com.materialkolor.PaletteStyle
+import com.materialkolor.rememberDynamicColorScheme
 
-/**
- * Provides active Material 3 colors to all child Composables
- */
+/** Stored theme key meaning "follow the wallpaper" (Material You) */
+const val THEME_KEY_DYNAMIC = "dynamic"
+
+/** Key written by older versions of the app; treated the same as THEME_KEY_DYNAMIC */
+const val LEGACY_THEME_KEY_DYNAMIC = "Material You"
+
+fun isDynamicThemeKey(key: String): Boolean {
+    return key == THEME_KEY_DYNAMIC || key == LEGACY_THEME_KEY_DYNAMIC
+}
+
+/** Bouncy spring for size and shape changes (expressive spatial motion) */
+fun <T> spatialSpring(): FiniteAnimationSpec<T> {
+    return spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
+}
+
+/** Quick non-bouncy curve for color and alpha changes */
+fun <T> effectsTween(): FiniteAnimationSpec<T> {
+    return tween(durationMillis = 250)
+}
+
+/** Applies the color scheme for the stored theme key with the default Material 3 type scale */
 @Composable
 fun WaqtTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    themeColor: String = "Material You",
-    content: @Composable () -> Unit
+    themeKey: String = THEME_KEY_DYNAMIC,
+    content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    
-    val colorScheme = when {
-        // Option 1: Material You
-        (themeColor == "Material You") && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        
-        // Option 2: Custom Hex Color
-        themeColor.startsWith("#") -> {
-            val parsedColor = try {
-                Color(themeColor.toColorInt())
-            } catch (_: Exception) {
-                ColorPrimaryDefault
-            }
-            createWaqtColorScheme(parsedColor, darkTheme)
-        }
-        
-        // Option 3: Default App Blue
-        else -> createWaqtColorScheme(ColorPrimaryDefault, darkTheme)
+    val useDynamic = isDynamicThemeKey(themeKey) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    val colorScheme = if (useDynamic) {
+        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    } else {
+        rememberDynamicColorScheme(
+            seedColor = seedColorFor(themeKey),
+            isDark = darkTheme,
+            style = PaletteStyle.TonalSpot,
+        )
     }
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = Typography,
-        content = content
+        content = content,
     )
-}
-
-/**
- * Generate color scheme from custom accent colors
- */
-private fun createWaqtColorScheme(accent: Color, isDark: Boolean): ColorScheme {
-    val mutedAccent = accent.desaturate(0.6f)
-    
-    return if (isDark) {
-        val darkBg = ColorDarkBase.blend(accent, 0.06f)
-        val highlight = accent.blend(Color.LightGray, 0.70f)
-        val tintedOn = Color.White.blend(accent, 0.12f)
-        
-        darkColorScheme(
-            primary = highlight,
-            onPrimary = Color.Black,
-            primaryContainer = darkBg.blend(accent, 0.35f),
-            onPrimaryContainer = Color.White.blend(accent, 0.20f),
-            secondary = mutedAccent,
-            onSecondary = Color.Black,
-            secondaryContainer = darkBg.blend(mutedAccent, 0.30f),
-            onSecondaryContainer = highlight,
-            tertiary = mutedAccent.copy(alpha = 0.5f),
-            background = darkBg,
-            onBackground = tintedOn,
-            surface = darkBg,
-            onSurface = tintedOn,
-            surfaceContainer = darkBg.blend(accent, 0.10f),
-            surfaceVariant = darkBg.blend(accent, 0.08f),
-            onSurfaceVariant = tintedOn.copy(alpha = 0.75f)
-        )
-    } else {
-        val lightBg = ColorLightBase.blend(accent, 0.06f)
-        val highlight = accent.blend(Color.DarkGray, 0.35f)
-        val tintedOn = Color.Black.blend(accent, 0.12f)
-        
-        lightColorScheme(
-            primary = highlight,
-            onPrimary = Color.White,
-            primaryContainer = lightBg.blend(accent, 0.45f),
-            onPrimaryContainer = Color.Black.blend(accent, 0.20f),
-            secondary = mutedAccent,
-            onSecondary = Color.White,
-            secondaryContainer = lightBg.blend(mutedAccent, 0.20f),
-            onSecondaryContainer = highlight,
-            tertiary = mutedAccent.copy(alpha = 0.5f),
-            background = lightBg,
-            onBackground = tintedOn,
-            surface = lightBg,
-            onSurface = tintedOn,
-            surfaceContainer = lightBg.blend(accent, 0.10f),
-            surfaceVariant = lightBg.blend(accent, 0.06f),
-            onSurfaceVariant = tintedOn.copy(alpha = 0.65f)
-        )
-    }
-}
-
-// ---  Helper Functions ---
-private fun Color.blend(other: Color, amount: Float): Color = lerp(this, other, amount)
-
-private fun Color.desaturate(amount: Float): Color {
-    val l = luminance()
-    val gray = Color(l, l, l, alpha)
-    return lerp(this, gray, amount)
 }

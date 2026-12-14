@@ -1,9 +1,12 @@
-/**
- * Advanced history visualization screen with multiple views and infinite navigation
- */
+// History screen: streak matrix, monthly calendar, per-prayer stats, and a stacked bar chart
+//
+// Structure: StreakScreen (collects state) -> StreakScreenContent (layout with fixed controls and
+// scrolling cards) -> ViewSwitcher / PeriodChips / PeriodArrows (controls) and
+// PrayerMatrixCard / PrayerStatsCard / BarChartCard (one card per visualization).
 
 package io.github.sarraf5757.waqt.ui.screens
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -22,30 +25,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,341 +50,381 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.sarraf5757.waqt.R
 import io.github.sarraf5757.waqt.bridge.NativeModels
+import io.github.sarraf5757.waqt.ui.PrayerFormat
+import io.github.sarraf5757.waqt.ui.components.ScreenTitle
+import io.github.sarraf5757.waqt.ui.theme.WaqtTheme
+import io.github.sarraf5757.waqt.ui.theme.tabular
 import io.github.sarraf5757.waqt.ui.viewmodels.Granularity
+import io.github.sarraf5757.waqt.ui.viewmodels.HistoryRange
 import io.github.sarraf5757.waqt.ui.viewmodels.MajorView
 import io.github.sarraf5757.waqt.ui.viewmodels.StreakViewModel
+import io.github.sarraf5757.waqt.ui.viewmodels.granularitiesFor
 import java.time.LocalDate
+import java.time.format.TextStyle
+import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val MATRIX_CELL = 16.dp
+private val MATRIX_GAP = 4.dp
+private val CALENDAR_CELL = 24.dp
+private val CALENDAR_GAP = 6.dp
+
+@StringRes
+fun majorViewLabel(view: MajorView): Int {
+    return when (view) {
+        MajorView.MATRIX -> R.string.view_matrix
+        MajorView.STATS -> R.string.view_stats
+        MajorView.BAR_CHART -> R.string.view_bar_chart
+    }
+}
+
+@StringRes
+fun granularityLabel(granularity: Granularity): Int {
+    return when (granularity) {
+        Granularity.MAX_DAYS -> R.string.granularity_max_days
+        Granularity.MONTHLY -> R.string.granularity_monthly
+        Granularity.WEEKLY -> R.string.granularity_weekly
+        Granularity.YEARLY -> R.string.granularity_yearly
+    }
+}
+
+/** Grid cell / bar segment state */
+private enum class DayState { ON_TIME, LATE, NOT_DONE }
+
+/** Reads one day out of the parallel completion/on-time arrays the core returns */
+private fun dayStateAt(completion: BooleanArray, onTime: BooleanArray, index: Int): DayState {
+    if (index < 0 || index >= completion.size || !completion[index]) return DayState.NOT_DONE
+    if (index < onTime.size && onTime[index]) return DayState.ON_TIME
+    return DayState.LATE
+}
+
 @Composable
-fun StreakScreen(viewModel: StreakViewModel, contentPadding: PaddingValues) {
-    val majorView by viewModel.majorView.collectAsState()
-    val granularity by viewModel.granularity.collectAsState()
-    val dateLabel by viewModel.dateLabel.collectAsState()
-    val streakData by viewModel.streakData.collectAsState()
-    val statsData by viewModel.statsData.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
-    val baseDate by viewModel.baseDate.collectAsState()
-    val canNavigateNext by viewModel.canNavigateNext.collectAsState()
-
+fun StreakScreen(viewModel: StreakViewModel, contentPadding: PaddingValues, oneHandMode: Boolean) {
     StreakScreenContent(
-        majorView = majorView,
-        granularity = granularity,
-        dateLabel = dateLabel,
-        streakData = streakData,
-        statsData = statsData,
-        isLoading = isLoading,
-        baseDate = baseDate,
-        canNavigateNext = canNavigateNext,
+        majorView = viewModel.majorView.collectAsState().value,
+        granularity = viewModel.granularity.collectAsState().value,
+        dateLabel = viewModel.dateLabel.collectAsState().value,
+        range = viewModel.range.collectAsState().value,
+        streakData = viewModel.streakData.collectAsState().value,
+        statsData = viewModel.statsData.collectAsState().value,
+        isLoading = viewModel.isLoading.collectAsState().value,
+        canNavigateNext = viewModel.canNavigateNext.collectAsState().value,
+        oneHandMode = oneHandMode,
         contentPadding = contentPadding,
-        onSetMajorView = { viewModel.setMajorView(it) },
-        onSetGranularity = { viewModel.setGranularity(it) },
-        onPrevious = { viewModel.previous() },
-        onNext = { viewModel.next() }
+        onSetMajorView = viewModel::setMajorView,
+        onSetGranularity = viewModel::setGranularity,
+        onPrevious = viewModel::previous,
+        onNext = viewModel::next,
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Stateless History layout. The controls (view switcher, period chips, period arrows) never scroll,
+ * so you can page through time while looking at any card.
+ *
+ *   normal mode   : title, controls, [ scrollable cards ]
+ *   one-hand mode : title, [ scrollable cards bottom-aligned ], arrows, period chips, view switcher
+ */
 @Composable
 fun StreakScreenContent(
     majorView: MajorView,
     granularity: Granularity,
     dateLabel: String,
+    range: HistoryRange,
     streakData: NativeModels.StreakGridData?,
     statsData: NativeModels.HistoryStatsData?,
     isLoading: Boolean,
-    baseDate: LocalDate,
     canNavigateNext: Boolean,
+    oneHandMode: Boolean,
     contentPadding: PaddingValues,
     onSetMajorView: (MajorView) -> Unit,
     onSetGranularity: (Granularity) -> Unit,
     onPrevious: () -> Unit,
-    onNext: () -> Unit
+    onNext: () -> Unit,
 ) {
-    var majorMenuExpanded by remember { mutableStateOf(false) }
-    var granularityMenuExpanded by remember { mutableStateOf(false) }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
             .padding(contentPadding)
             .padding(horizontal = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.height(26.dp))
+        ScreenTitle(stringResource(R.string.streak_title))
 
-        // Screen title "Streak"
-        Text(
-            text = stringResource(R.string.streak_title),
-            style = MaterialTheme.typography.titleLarge.copy(fontSize = 30.sp, fontWeight = FontWeight.Bold),
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 18.dp)
-        )
+        if (!oneHandMode) {
+            ViewSwitcher(majorView, onSetMajorView)
+            Spacer(modifier = Modifier.height(12.dp))
+            PeriodChips(majorView, granularity, onSetGranularity)
+            Spacer(modifier = Modifier.height(12.dp))
+            PeriodArrows(dateLabel, canNavigateNext, onPrevious, onNext)
+            Spacer(modifier = Modifier.height(4.dp))
+        }
 
-        // Dropdown Header Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // Major View (Left)
-            ExposedDropdownMenuBox(
-                expanded = majorMenuExpanded,
-                onExpandedChange = { expanded -> majorMenuExpanded = expanded },
-                modifier = Modifier.weight(1f)
-            ) {
-                OutlinedTextField(
-                    value = formatMajorView(majorView),
-                    onValueChange = {},
-                    readOnly = true,
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = majorMenuExpanded) },
-                    modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
-                    shape = RoundedCornerShape(12.dp),
-                    textStyle = MaterialTheme.typography.bodyMedium
-                )
-                ExposedDropdownMenu(
-                    expanded = majorMenuExpanded,
-                    onDismissRequest = { majorMenuExpanded = false }
+        // Only the cards scroll
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (isLoading) {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(if (oneHandMode) Alignment.BottomCenter else Alignment.TopCenter)
+                        .verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    val views = MajorView.entries
-                    for (mv in views) {
-                        DropdownMenuItem(
-                            text = { Text(formatMajorView(mv)) },
-                            onClick = {
-                                onSetMajorView(mv)
-                                majorMenuExpanded = false
-                            }
-                        )
-                    }
-                }
-            }
-
-            // Granularity (Right)
-            val options = when (majorView) {
-                MajorView.MATRIX -> listOf(Granularity.MAX_DAYS, Granularity.MONTHLY)
-                MajorView.STATS, MajorView.BAR_CHART -> listOf(Granularity.WEEKLY, Granularity.MONTHLY, Granularity.YEARLY)
-            }
-
-            ExposedDropdownMenuBox(
-                expanded = granularityMenuExpanded,
-                onExpandedChange = { expanded -> granularityMenuExpanded = expanded },
-                modifier = Modifier.weight(1f)
-            ) {
-                OutlinedTextField(
-                    value = formatGranularity(granularity),
-                    onValueChange = {},
-                    readOnly = true,
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = granularityMenuExpanded) },
-                    modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
-                    shape = RoundedCornerShape(12.dp),
-                    textStyle = MaterialTheme.typography.bodyMedium
-                )
-                ExposedDropdownMenu(
-                    expanded = granularityMenuExpanded,
-                    onDismissRequest = { granularityMenuExpanded = false }
-                ) {
-                    for (gr in options) {
-                        DropdownMenuItem(
-                            text = { Text(formatGranularity(gr)) },
-                            onClick = {
-                                onSetGranularity(gr)
-                                granularityMenuExpanded = false
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Navigation Arrows and Date Label
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            IconButton(onClick = { onPrevious() }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Previous")
-            }
-
-            Text(
-                text = dateLabel,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            IconButton(
-                onClick = { onNext() },
-                enabled = canNavigateNext
-            ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Next")
-            }
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        if (isLoading) {
-            Box(modifier = Modifier.padding(top = 40.dp)) {
-                CircularProgressIndicator()
-            }
-        } else {
-            if (majorView == MajorView.MATRIX) {
-                val data = streakData
-                if (data != null) {
-                    val weekdayStrings = stringArrayResource(R.array.weekday_letters)
-                    val weekdayLetters = weekdayStrings.toList()
-                    for (prayerStreak in data.streaks) {
-                        PrayerContributionCard(
-                            prayerName = prayerStreak.prayerId,
-                            completionGrid = prayerStreak.completionGrid,
-                            onTimeGrid = prayerStreak.onTimeGrid,
-                            granularity = granularity,
-                            baseDate = baseDate,
-                            weekdayLetters = weekdayLetters
-                        )
-                        Spacer(modifier = Modifier.height(20.dp))
-                    }
-                }
-            } else if (majorView == MajorView.STATS) {
-                val data = statsData
-                if (data != null) {
-                    for (stats in data.stats) {
-                        PrayerChartCard(
-                            prayerName = stats.prayerId,
-                            onTimeCount = stats.onTimeCount,
-                            lateCount = stats.lateCount,
-                            missedCount = stats.missedCount
-                        )
-                        Spacer(modifier = Modifier.height(20.dp))
-                    }
-                }
-            } else if (majorView == MajorView.BAR_CHART) {
-                val data = statsData
-                if (data != null) {
-                    BarChartView(statsData = data)
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(120.dp))
-    }
-}
-
-@Composable
-fun formatMajorView(mv: MajorView): String {
-    return when (mv) {
-        MajorView.MATRIX -> "Matrix"
-        MajorView.STATS -> "Stats"
-        MajorView.BAR_CHART -> "Bar Chart"
-    }
-}
-
-@Composable
-fun formatGranularity(gr: Granularity): String {
-    return when (gr) {
-        Granularity.MAX_DAYS -> "Max Days"
-        Granularity.MONTHLY -> "Monthly"
-        Granularity.WEEKLY -> "Weekly"
-        Granularity.YEARLY -> "Yearly"
-    }
-}
-
-/**
- * High-performance canvas-based grid drawing for GitHub-style matrix
- */
-@Composable
-fun MatrixGrid(completionGrid: BooleanArray, onTimeGrid: BooleanArray, numWeeks: Int) {
-    val onTimeColor = MaterialTheme.colorScheme.primary
-    val lateColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-    val uncompletedColor = MaterialTheme.colorScheme.surface
-    val cellSize = 16.dp
-    val spacing = 4.dp
-
-    Canvas(
-        modifier = Modifier
-            .width((numWeeks * 16 + (numWeeks - 1) * 4).dp)
-            .height((7 * 16 + 6 * 4).dp)
-    ) {
-        val cellSizePx = cellSize.toPx()
-        val spacingPx = spacing.toPx()
-
-        for (weekIndex in 0 until numWeeks) {
-            for (dayOfWeek in 0 until 7) {
-                val cellIndex = weekIndex * 7 + dayOfWeek
-                if (cellIndex >= completionGrid.size || cellIndex >= onTimeGrid.size) continue
-
-                val isCompleted = completionGrid[cellIndex]
-                val isOnTime = onTimeGrid[cellIndex]
-                val color = when {
-                    isCompleted && isOnTime -> onTimeColor
-                    isCompleted && !isOnTime -> lateColor
-                    else -> uncompletedColor
-                }
-
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(
-                        x = weekIndex * (cellSizePx + spacingPx),
-                        y = dayOfWeek * (cellSizePx + spacingPx)
-                    ),
-                    size = Size(cellSizePx, cellSizePx),
-                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                )
-            }
-        }
-    }
-}
-
-/**
- * Standard calendar-style grid for monthly matrix view
- */
-@Composable
-fun CalendarGrid(completionGrid: BooleanArray, onTimeGrid: BooleanArray, date: LocalDate) {
-    val firstDay = date.withDayOfMonth(1)
-    val offset = firstDay.dayOfWeek.value % 7 // Sun=0, Mon=1...
-    val daysInMonth = date.lengthOfMonth()
-    
-    val onTimeColor = MaterialTheme.colorScheme.primary
-    val lateColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-    val uncompletedColor = MaterialTheme.colorScheme.surface
-    val cellSize = 24.dp
-    val spacing = 6.dp
-
-    Column(verticalArrangement = Arrangement.spacedBy(spacing)) {
-        val rows = (daysInMonth + offset + 6) / 7
-        for (r in 0 until rows) {
-            Row(horizontalArrangement = Arrangement.spacedBy(spacing)) {
-                for (c in 0 until 7) {
-                    val pos = r * 7 + c
-                    val dayIdx = pos - offset
-                    if (dayIdx in 0 until daysInMonth) {
-                        val isCompleted = completionGrid.getOrElse(dayIdx) { false }
-                        val isOnTime = onTimeGrid.getOrElse(dayIdx) { false }
-                        val color = when {
-                            isCompleted && isOnTime -> onTimeColor
-                            isCompleted && !isOnTime -> lateColor
-                            else -> uncompletedColor
+                    Spacer(modifier = Modifier.height(8.dp))
+                    if (majorView == MajorView.MATRIX && streakData != null) {
+                        for (streak in streakData.streaks) {
+                            PrayerMatrixCard(streak = streak, granularity = granularity, range = range)
+                            Spacer(modifier = Modifier.height(16.dp))
                         }
+                    } else if (majorView == MajorView.STATS && statsData != null) {
+                        for (stats in statsData.stats) {
+                            PrayerStatsCard(stats)
+                            Spacer(modifier = Modifier.height(16.dp))
+                        }
+                    } else if (majorView == MajorView.BAR_CHART && statsData != null) {
+                        BarChartCard(statsData)
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+            }
+        }
+
+        if (oneHandMode) {
+            // Reversed order so the most-used control (view switcher) is closest to the thumb
+            Spacer(modifier = Modifier.height(4.dp))
+            PeriodArrows(dateLabel, canNavigateNext, onPrevious, onNext)
+            Spacer(modifier = Modifier.height(12.dp))
+            PeriodChips(majorView, granularity, onSetGranularity)
+            Spacer(modifier = Modifier.height(12.dp))
+            ViewSwitcher(majorView, onSetMajorView)
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+/** Matrix / Stats / Bars segmented control */
+@Composable
+private fun ViewSwitcher(majorView: MajorView, onSetMajorView: (MajorView) -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    val views = MajorView.entries
+    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+        for (index in views.indices) {
+            val view = views[index]
+            SegmentedButton(
+                selected = view == majorView,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    onSetMajorView(view)
+                },
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = views.size),
+                label = { Text(stringResource(majorViewLabel(view))) },
+            )
+        }
+    }
+}
+
+/** Week / Month / Year (or 15 weeks / Month) filter chips for the current view */
+@Composable
+private fun PeriodChips(majorView: MajorView, granularity: Granularity, onSetGranularity: (Granularity) -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (option in granularitiesFor(majorView)) {
+            FilterChip(
+                selected = option == granularity,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                    onSetGranularity(option)
+                },
+                label = { Text(stringResource(granularityLabel(option))) },
+            )
+        }
+    }
+}
+
+/** Previous / next period arrows around the period label */
+@Composable
+private fun PeriodArrows(dateLabel: String, canNavigateNext: Boolean, onPrevious: () -> Unit, onNext: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        FilledTonalIconButton(onClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+            onPrevious()
+        }) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = stringResource(R.string.nav_previous_period))
+        }
+        Text(dateLabel, style = tabular(MaterialTheme.typography.titleMedium))
+        FilledTonalIconButton(
+            onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                onNext()
+            },
+            enabled = canNavigateNext,
+        ) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = stringResource(R.string.nav_next_period))
+        }
+    }
+}
+
+/** One prayer's grid: 15-week matrix or a month calendar */
+@Composable
+private fun PrayerMatrixCard(streak: NativeModels.PrayerStreak, granularity: Granularity, range: HistoryRange) {
+    val context = LocalContext.current
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Text(
+                text = PrayerFormat.prayerName(context, streak.prayerId),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(bottom = 12.dp),
+            )
+            if (granularity == Granularity.MAX_DAYS) {
+                WeekMatrix(completion = streak.completionGrid, onTime = streak.onTimeGrid, start = range.start)
+            } else {
+                MonthCalendar(completion = streak.completionGrid, onTime = streak.onTimeGrid, monthStart = range.start)
+            }
+        }
+    }
+}
+
+/** Cell color for a day: on time, late, or not done */
+@Composable
+private fun cellColor(state: DayState): Color {
+    return when (state) {
+        DayState.ON_TIME -> MaterialTheme.colorScheme.primary
+        DayState.LATE -> MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+        DayState.NOT_DONE -> MaterialTheme.colorScheme.surfaceContainerHighest
+    }
+}
+
+/** GitHub-style grid; `start` is a Sunday so row 0 is always Sunday */
+@Composable
+private fun WeekMatrix(completion: BooleanArray, onTime: BooleanArray, start: LocalDate) {
+    val numWeeks = (completion.size + 6) / 7
+    val weekdayLetters = stringArrayResource(R.array.weekday_letters)
+    val onTimeColor = cellColor(DayState.ON_TIME)
+    val lateColor = cellColor(DayState.LATE)
+    val emptyColor = cellColor(DayState.NOT_DONE)
+    val columnStride = MATRIX_CELL + MATRIX_GAP
+    val gridWidth = MATRIX_CELL * numWeeks + MATRIX_GAP * (numWeeks - 1).coerceAtLeast(0)
+
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        // Weekday labels stay fixed while the grid scrolls horizontally
+        Column(
+            modifier = Modifier.padding(top = 16.dp, end = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(MATRIX_GAP),
+        ) {
+            for (letter in weekdayLetters) {
+                Text(
+                    text = letter,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(MATRIX_CELL),
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+
+        Column(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            // Month initials above the first column of each new month
+            Row(modifier = Modifier.width(gridWidth).height(16.dp)) {
+                for (week in 0 until numWeeks) {
+                    val weekStart = start.plusDays(week * 7L)
+                    val previousWeekStart = start.plusDays((week - 1) * 7L)
+                    val showLabel = week == 0 || weekStart.month != previousWeekStart.month
+                    Box(modifier = Modifier.width(columnStride)) {
+                        if (showLabel) {
+                            Text(
+                                text = weekStart.month.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Visible,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Canvas = raw drawing; cheaper than 105 composables for a grid of squares
+            Canvas(modifier = Modifier.width(gridWidth).height(MATRIX_CELL * 7 + MATRIX_GAP * 6)) {
+                val cell = MATRIX_CELL.toPx()
+                val gap = MATRIX_GAP.toPx()
+                val radius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                for (week in 0 until numWeeks) {
+                    for (dayOfWeek in 0 until 7) {
+                        val index = week * 7 + dayOfWeek
+                        if (index >= completion.size) break
+                        val color = when (dayStateAt(completion, onTime, index)) {
+                            DayState.ON_TIME -> onTimeColor
+                            DayState.LATE -> lateColor
+                            DayState.NOT_DONE -> emptyColor
+                        }
+                        drawRoundRect(
+                            color = color,
+                            topLeft = Offset(week * (cell + gap), dayOfWeek * (cell + gap)),
+                            size = Size(cell, cell),
+                            cornerRadius = radius,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Calendar layout for one month with a weekday header row */
+@Composable
+private fun MonthCalendar(completion: BooleanArray, onTime: BooleanArray, monthStart: LocalDate) {
+    val weekdayLetters = stringArrayResource(R.array.weekday_letters)
+    val firstDay = monthStart.withDayOfMonth(1)
+    val leadingBlanks = firstDay.dayOfWeek.value % 7   // Sunday = 0
+    val daysInMonth = firstDay.lengthOfMonth()
+    val rows = (daysInMonth + leadingBlanks + 6) / 7
+
+    Column(verticalArrangement = Arrangement.spacedBy(CALENDAR_GAP), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(horizontalArrangement = Arrangement.spacedBy(CALENDAR_GAP)) {
+            for (letter in weekdayLetters) {
+                Text(
+                    text = letter,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(CALENDAR_CELL),
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        for (row in 0 until rows) {
+            Row(horizontalArrangement = Arrangement.spacedBy(CALENDAR_GAP)) {
+                for (column in 0 until 7) {
+                    val dayIndex = row * 7 + column - leadingBlanks
+                    if (dayIndex >= 0 && dayIndex < daysInMonth) {
                         Box(
                             modifier = Modifier
-                                .size(cellSize)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(color)
+                                .size(CALENDAR_CELL)
+                                .clip(MaterialTheme.shapes.extraSmall)
+                                .background(cellColor(dayStateAt(completion, onTime, dayIndex))),
                         )
                     } else {
-                        Spacer(modifier = Modifier.size(cellSize))
+                        Spacer(modifier = Modifier.size(CALENDAR_CELL))
                     }
                 }
             }
@@ -395,255 +432,163 @@ fun CalendarGrid(completionGrid: BooleanArray, onTimeGrid: BooleanArray, date: L
     }
 }
 
+/** Per-prayer on-time / late / missed summary with a proportional bar */
 @Composable
-fun PrayerContributionCard(
-    prayerName: String,
-    completionGrid: BooleanArray,
-    onTimeGrid: BooleanArray,
-    granularity: Granularity,
-    baseDate: LocalDate,
-    weekdayLetters: List<String>
-) {
+private fun PrayerStatsCard(stats: NativeModels.PrayerStats) {
+    val context = LocalContext.current
+    val total = stats.onTimeCount + stats.lateCount + stats.missedCount
+    val missedLegendColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = prayerName,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
-                modifier = Modifier.padding(bottom = 16.dp)
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center
-            ) {
-                // Weekday labels
-                Column(
-                    modifier = Modifier.padding(end = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (granularity == Granularity.MAX_DAYS) 4.dp else 11.dp)
-                ) {
-                    weekdayLetters.forEach { letter ->
-                        Text(
-                            text = letter,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(if (granularity == Granularity.MAX_DAYS) 16.dp else 24.dp),
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-
-                // Grid content
-                if (granularity == Granularity.MAX_DAYS) {
-                    Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                        MatrixGrid(completionGrid, onTimeGrid, numWeeks = 15)
-                    }
-                } else {
-                    CalendarGrid(completionGrid, onTimeGrid, baseDate)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun PrayerChartCard(prayerName: String, onTimeCount: Int, lateCount: Int, missedCount: Int) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = prayerName,
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold),
-                modifier = Modifier.padding(bottom = 12.dp)
+                text = PrayerFormat.prayerName(context, stats.prayerId),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(bottom = 12.dp),
             )
 
-            // Stacked Bar
+            // Each segment's weight is its count, so widths are proportional
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(32.dp)
+                    .height(14.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surface)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
             ) {
-                val weightOnTime = onTimeCount.toFloat().coerceAtLeast(0.01f)
-                val weightLate = lateCount.toFloat().coerceAtLeast(0.01f)
-                val weightMissed = missedCount.toFloat().coerceAtLeast(0.01f)
-
-                if (onTimeCount > 0) {
-                    Box(modifier = Modifier.weight(weightOnTime).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
-                }
-                if (lateCount > 0) {
-                    Box(modifier = Modifier.weight(weightLate).fillMaxHeight().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)))
-                }
-                if (missedCount > 0) {
-                    Box(modifier = Modifier.weight(weightMissed).fillMaxHeight().background(Color.Transparent)) // Transparent shows surface
+                if (total > 0) {
+                    if (stats.onTimeCount > 0) {
+                        Box(Modifier.weight(stats.onTimeCount.toFloat()).fillMaxHeight().background(cellColor(DayState.ON_TIME)))
+                    }
+                    if (stats.lateCount > 0) {
+                        Box(Modifier.weight(stats.lateCount.toFloat()).fillMaxHeight().background(cellColor(DayState.LATE)))
+                    }
+                    if (stats.missedCount > 0) {
+                        Spacer(Modifier.weight(stats.missedCount.toFloat()))
+                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Stats Legend
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                StatItem("$onTimeCount On Time", MaterialTheme.colorScheme.primary)
-                StatItem("$lateCount Late", MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
-                StatItem("$missedCount Missed", MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                LegendItem(stringResource(R.string.stat_count_on_time, stats.onTimeCount), cellColor(DayState.ON_TIME))
+                LegendItem(stringResource(R.string.stat_count_late, stats.lateCount), cellColor(DayState.LATE))
+                LegendItem(stringResource(R.string.stat_count_missed, stats.missedCount), missedLegendColor)
             }
         }
     }
 }
 
 @Composable
-fun StatItem(label: String, color: Color) {
+private fun LegendItem(label: String, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(color))
         Spacer(modifier = Modifier.width(6.dp))
-        Text(text = label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(text = label, style = tabular(MaterialTheme.typography.labelMedium), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-/**
- * Bar Chart view that aggregates all 5 prayers into one vertical stacked chart
- */
+/** All five prayers as stacked bars (missed on top, late, on time at the bottom) */
 @Composable
-fun BarChartView(statsData: NativeModels.HistoryStatsData) {
+private fun BarChartCard(statsData: NativeModels.HistoryStatsData) {
+    val context = LocalContext.current
+    val onTimeColor = cellColor(DayState.ON_TIME)
+    val lateColor = cellColor(DayState.LATE)
+    val missedColor = cellColor(DayState.NOT_DONE)
+    val missedLegendColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Stats Legend
+        Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                StatItem("On Time", MaterialTheme.colorScheme.primary)
-                StatItem("Late", MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
-                StatItem("Missed", MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
+                LegendItem(stringResource(R.string.stat_on_time), onTimeColor)
+                LegendItem(stringResource(R.string.stat_late), lateColor)
+                LegendItem(stringResource(R.string.stat_missed), missedLegendColor)
             }
 
-            // Chart
-            Box(modifier = Modifier.fillMaxWidth().height(300.dp)) {
-                BarChartCanvas(statsData)
+            Canvas(modifier = Modifier.fillMaxWidth().height(240.dp)) {
+                val barGap = 20.dp.toPx()
+                val barCount = statsData.stats.size
+                if (barCount > 0) {
+                    val barWidth = (size.width - barGap * (barCount - 1)) / barCount
+                    val radius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+
+                    for (index in 0 until barCount) {
+                        val stats = statsData.stats[index]
+                        val total = (stats.onTimeCount + stats.lateCount + stats.missedCount).coerceAtLeast(1).toFloat()
+                        val x = index * (barWidth + barGap)
+                        val missedHeight = stats.missedCount / total * size.height
+                        val lateHeight = stats.lateCount / total * size.height
+                        val onTimeHeight = stats.onTimeCount / total * size.height
+
+                        drawRoundRect(missedColor, Offset(x, 0f), Size(barWidth, missedHeight), radius)
+                        drawRoundRect(lateColor, Offset(x, missedHeight), Size(barWidth, lateHeight), radius)
+                        drawRoundRect(onTimeColor, Offset(x, missedHeight + lateHeight), Size(barWidth, onTimeHeight), radius)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                for (stats in statsData.stats) {
+                    Text(
+                        text = PrayerFormat.prayerName(context, stats.prayerId),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }
 }
 
-@Composable
-fun BarChartCanvas(statsData: NativeModels.HistoryStatsData) {
-    val onTimeColor = MaterialTheme.colorScheme.primary
-    val lateColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-    val uncompletedColor = MaterialTheme.colorScheme.surface
-    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-    
-    val labels = listOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        Canvas(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            val width = size.width
-            val height = size.height
-            val barSpacing = 24.dp.toPx()
-            
-            val numBars = statsData.stats.size
-            val barWidth = (width - (numBars - 1) * barSpacing) / numBars
-
-            for (i in 0 until numBars) {
-                val stats = statsData.stats[i]
-                val x = i * (barWidth + barSpacing)
-                
-                val total = statsData.totalDays.toFloat().coerceAtLeast(1f)
-                val hOnTime = (stats.onTimeCount / total) * height
-                val hLate = (stats.lateCount / total) * height
-                val hMissed = (stats.missedCount / total) * height
-
-                // Draw Missed (Top)
-                drawRoundRect(
-                    color = uncompletedColor,
-                    topLeft = Offset(x, 0f),
-                    size = Size(barWidth, hMissed),
-                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                )
-
-                // Draw Late (Middle)
-                drawRect(
-                    color = lateColor,
-                    topLeft = Offset(x, hMissed),
-                    size = Size(barWidth, hLate)
-                )
-
-                // Draw On Time (Bottom)
-                drawRoundRect(
-                    color = onTimeColor,
-                    topLeft = Offset(x, hMissed + hLate),
-                    size = Size(barWidth, hOnTime),
-                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                )
-            }
-        }
-        
-        Spacer(modifier = Modifier.height(8.dp))
-        
-        // Labels row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            labels.forEach { label ->
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = labelColor,
-                    modifier = Modifier.weight(1f),
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
-    }
+/** Alternating / every-third-day sample grids for the preview */
+private fun previewGrid(days: Int, everyNth: Int): BooleanArray {
+    val grid = BooleanArray(days)
+    for (day in 0 until days) grid[day] = day % everyNth == 0
+    return grid
 }
 
 @Preview(showBackground = true, uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun StreakScreenPreview() {
-    io.github.sarraf5757.waqt.ui.theme.WaqtTheme {
-        androidx.compose.material3.Surface(
-            color = MaterialTheme.colorScheme.background
-        ) {
+    val start = LocalDate.of(2026, 8, 2)   // a Sunday
+    WaqtTheme {
+        Surface(color = MaterialTheme.colorScheme.background) {
             StreakScreenContent(
                 majorView = MajorView.MATRIX,
-                granularity = Granularity.MONTHLY,
-                dateLabel = "September 2024",
+                granularity = Granularity.MAX_DAYS,
+                dateLabel = "Aug 2 – Nov 14, 2026",
+                range = HistoryRange(start, start.plusDays(104)),
                 streakData = NativeModels.StreakGridData(
-                    totalDays = 30,
+                    totalDays = 105,
                     streaks = listOf(
-                        NativeModels.PrayerStreak("Fajr", BooleanArray(30) { it % 2 == 0 }, BooleanArray(30) { it % 3 == 0 }),
-                        NativeModels.PrayerStreak("Dhuhr", BooleanArray(30) { true }, BooleanArray(30) { true })
-                    )
+                        NativeModels.PrayerStreak("Fajr", previewGrid(105, 2), previewGrid(105, 3)),
+                        NativeModels.PrayerStreak("Dhuhr", previewGrid(105, 1), previewGrid(105, 1)),
+                    ),
                 ),
                 statsData = null,
                 isLoading = false,
-                baseDate = LocalDate.now(),
                 canNavigateNext = false,
+                oneHandMode = false,
                 contentPadding = PaddingValues(16.dp),
                 onSetMajorView = {},
                 onSetGranularity = {},
                 onPrevious = {},
-                onNext = {}
+                onNext = {},
             )
         }
     }

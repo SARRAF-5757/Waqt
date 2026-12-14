@@ -1,28 +1,30 @@
-// Bottom navigation and screen routing for Jetpack Compose
+// Bottom navigation shell and screen routing
 
 package io.github.sarraf5757.waqt.ui.navigation
 
-import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -39,6 +41,7 @@ import io.github.sarraf5757.waqt.ui.viewmodels.SettingsViewModel
 import io.github.sarraf5757.waqt.ui.viewmodels.StreakViewModel
 import kotlinx.serialization.Serializable
 
+// Each screen is identified by an empty @Serializable object; Navigation uses the type as the route key
 @Serializable
 object HomeRoute
 
@@ -48,115 +51,77 @@ object HistoryRoute
 @Serializable
 object SettingsRoute
 
-// Wrapper for UI representation
-data class BottomNavItem<T : Any>(val route: T, val titleRes: Int, val icon: ImageVector)
+/** One bottom-bar tab: its route, label, and filled/outlined icons */
+data class BottomNavItem(
+    val route: Any,
+    val titleRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+)
 
 val navItems = listOf(
-    BottomNavItem(HomeRoute, R.string.nav_home, Icons.Default.Home),
-    BottomNavItem(HistoryRoute, R.string.nav_history, Icons.Default.DateRange),
-    BottomNavItem(SettingsRoute, R.string.nav_settings, Icons.Default.Settings),
+    BottomNavItem(HomeRoute, R.string.nav_home, Icons.Filled.Home, Icons.Outlined.Home),
+    BottomNavItem(HistoryRoute, R.string.nav_history, Icons.Filled.DateRange, Icons.Outlined.DateRange),
+    BottomNavItem(SettingsRoute, R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings),
 )
 
 /**
- * Renders app with edge-to-edge background, Bottom Navigation Bar, and the active screen composable
+ * Scaffold with the short navigation bar and fade-through transitions between tabs.
+ * `oneHandMode` is forwarded to Home and History so they can move their controls to the bottom.
  */
 @Composable
 fun AppNavigation(
     homeViewModel: HomeViewModel,
     streakViewModel: StreakViewModel,
     settingsViewModel: SettingsViewModel,
+    oneHandMode: Boolean,
 ) {
-    val navController = rememberNavController() // Manages app navigation state
+    val navController = rememberNavController()
+    val haptics = LocalHapticFeedback.current
+    val backStackEntry = navController.currentBackStackEntryAsState().value
+    val currentDestination = backStackEntry?.destination
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                windowInsets = WindowInsets.navigationBars,
-            ) {
-                val navBackStackEntry by navController.currentBackStackEntryAsState()
-                val currentDestination = navBackStackEntry?.destination
-
-                for ((route, titleRes, icon) in navItems) {
-                    val title = stringResource(titleRes)
-                    val isSelected = currentDestination?.hasRoute(route::class) == true
-                    
-                    NavigationBarItem(
-                        icon = { Icon(icon, contentDescription = title) },
-                        label = { Text(title) },
+            ShortNavigationBar {
+                for (item in navItems) {
+                    val title = stringResource(item.titleRes)
+                    val isSelected = currentDestination != null && currentDestination.hasRoute(item.route::class)
+                    ShortNavigationBarItem(
                         selected = isSelected,
                         onClick = {
                             if (!isSelected) {
-                                navController.navigate(route) {
-                                    val startId = navController.graph.findStartDestination().id
-                                    popUpTo(startId) {
-                                        saveState = true
-                                    }
+                                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                navController.navigate(item.route) {
+                                    // Keep one instance per tab and restore its scroll position
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                                     launchSingleTop = true
                                     restoreState = true
                                 }
                             }
                         },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                            indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
-                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ),
+                        icon = { Icon(if (isSelected) item.selectedIcon else item.unselectedIcon, contentDescription = title) },
+                        label = { Text(title) },
                     )
                 }
             }
         },
     ) { innerPadding ->
-        // Handles screen swapping and transitions
         NavHost(
             navController = navController,
             startDestination = HomeRoute,
             modifier = Modifier.fillMaxSize(),
-            enterTransition = {
-                val fromIndex = navItems.indexOfFirst { (route) -> initialState.destination.hasRoute(route::class) }
-                val toIndex = navItems.indexOfFirst { (route) -> targetState.destination.hasRoute(route::class) }
-
-                val direction = if (toIndex < fromIndex) {
-                    AnimatedContentTransitionScope.SlideDirection.Right
-                } else {
-                    AnimatedContentTransitionScope.SlideDirection.Left
-                }
-
-                slideIntoContainer(
-                    direction,
-                    spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessMedium,
-                    ),
-                )
-            },
-            exitTransition = {
-                val fromIndex = navItems.indexOfFirst { (route) -> initialState.destination.hasRoute(route::class) }
-                val toIndex = navItems.indexOfFirst { (route) -> targetState.destination.hasRoute(route::class) }
-
-                val direction = if (toIndex < fromIndex) {
-                    AnimatedContentTransitionScope.SlideDirection.Right
-                } else {
-                    AnimatedContentTransitionScope.SlideDirection.Left
-                }
-
-                slideOutOfContainer(
-                    direction,
-                    spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
-                        stiffness = Spring.StiffnessMedium,
-                    ),
-                )
-            },
+            enterTransition = { fadeIn(tween(220, delayMillis = 90)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220, delayMillis = 90)) },
+            exitTransition = { fadeOut(tween(90)) },
+            popEnterTransition = { fadeIn(tween(220, delayMillis = 90)) + scaleIn(initialScale = 0.96f, animationSpec = tween(220, delayMillis = 90)) },
+            popExitTransition = { fadeOut(tween(90)) },
         ) {
             composable<HomeRoute> {
-                HomeScreen(viewModel = homeViewModel, contentPadding = innerPadding)
+                HomeScreen(viewModel = homeViewModel, contentPadding = innerPadding, oneHandMode = oneHandMode)
             }
             composable<HistoryRoute> {
-                StreakScreen(viewModel = streakViewModel, contentPadding = innerPadding)
+                StreakScreen(viewModel = streakViewModel, contentPadding = innerPadding, oneHandMode = oneHandMode)
             }
             composable<SettingsRoute> {
                 SettingsScreen(viewModel = settingsViewModel, contentPadding = innerPadding)
