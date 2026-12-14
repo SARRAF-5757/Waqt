@@ -33,6 +33,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import io.github.sarraf5757.waqt.R
+import io.github.sarraf5757.waqt.ui.screens.AboutScreen
 import io.github.sarraf5757.waqt.ui.screens.HomeScreen
 import io.github.sarraf5757.waqt.ui.screens.SettingsScreen
 import io.github.sarraf5757.waqt.ui.screens.StreakScreen
@@ -50,6 +51,9 @@ object HistoryRoute
 
 @Serializable
 object SettingsRoute
+
+@Serializable
+object AboutRoute
 
 /** One bottom-bar tab: its route, label, and filled/outlined icons */
 data class BottomNavItem(
@@ -80,30 +84,33 @@ fun AppNavigation(
     val haptics = LocalHapticFeedback.current
     val backStackEntry = navController.currentBackStackEntryAsState().value
     val currentDestination = backStackEntry?.destination
+    val showBottomBar = currentDestination == null || !currentDestination.hasRoute(AboutRoute::class)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            ShortNavigationBar {
-                for (item in navItems) {
-                    val title = stringResource(item.titleRes)
-                    val isSelected = currentDestination != null && currentDestination.hasRoute(item.route::class)
-                    ShortNavigationBarItem(
-                        selected = isSelected,
-                        onClick = {
-                            if (!isSelected) {
-                                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                navController.navigate(item.route) {
-                                    // Keep one instance per tab and restore its scroll position
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
+            if (showBottomBar) {
+                ShortNavigationBar {
+                    for (item in navItems) {
+                        val title = stringResource(item.titleRes)
+                        val isSelected = currentDestination != null && currentDestination.hasRoute(item.route::class)
+                        ShortNavigationBarItem(
+                            selected = isSelected,
+                            onClick = {
+                                if (!isSelected) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    navController.navigate(item.route) {
+                                        // Keep one instance per tab and restore its scroll position
+                                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
                                 }
-                            }
-                        },
-                        icon = { Icon(if (isSelected) item.selectedIcon else item.unselectedIcon, contentDescription = title) },
-                        label = { Text(title) },
-                    )
+                            },
+                            icon = { Icon(if (isSelected) item.selectedIcon else item.unselectedIcon, contentDescription = title) },
+                            label = { Text(title) },
+                        )
+                    }
                 }
             }
         },
@@ -124,7 +131,14 @@ fun AppNavigation(
                 StreakScreen(viewModel = streakViewModel, contentPadding = innerPadding, oneHandMode = oneHandMode)
             }
             composable<SettingsRoute> {
-                SettingsScreen(viewModel = settingsViewModel, contentPadding = innerPadding)
+                SettingsScreen(
+                    viewModel = settingsViewModel,
+                    contentPadding = innerPadding,
+                    onOpenAbout = { navController.navigate(AboutRoute) },
+                )
+            }
+            composable<AboutRoute> {
+                AboutScreen(onBack = { navController.popBackStack() })
             }
         }
     }

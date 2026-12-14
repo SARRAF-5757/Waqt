@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,6 +44,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -98,7 +100,7 @@ private data class ChoiceOption(val key: String, val label: String, val supporti
 
 /** Wires the ViewModel, file pickers, and toasts to the stateless content */
 @Composable
-fun SettingsScreen(viewModel: SettingsViewModel, contentPadding: PaddingValues) {
+fun SettingsScreen(viewModel: SettingsViewModel, contentPadding: PaddingValues, onOpenAbout: () -> Unit) {
     // collectAsState() makes this composable re-run whenever the flow's value changes
     val prefs = viewModel.prefs.collectAsState().value
     val previews = viewModel.optionPreviews.collectAsState().value
@@ -144,6 +146,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, contentPadding: PaddingValues) 
         onDeleteAllHistory = viewModel::deleteAllHistory,
         onExportBackup = { exportLauncher.launch("waqt_backup_" + LocalDate.now() + ".json") },
         onRestoreBackup = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+        onOpenAbout = onOpenAbout,
     )
 
     if (pendingRestorePayload != null) {
@@ -183,6 +186,7 @@ fun SettingsScreenContent(
     onDeleteAllHistory: () -> Unit,
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
+    onOpenAbout: () -> Unit,
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -220,7 +224,11 @@ fun SettingsScreenContent(
             .padding(contentPadding)
             .padding(horizontal = 20.dp),
     ) {
-        ScreenTitle(stringResource(R.string.settings_title))
+        ScreenTitle(stringResource(R.string.settings_title)) {
+            IconButton(onClick = onOpenAbout) {
+                Icon(Icons.Outlined.Info, contentDescription = stringResource(R.string.about_button_desc))
+            }
+        }
 
         // ---------- Notifications ----------
         SectionHeader(stringResource(R.string.section_notifications))
@@ -697,6 +705,7 @@ fun SettingsScreenPreview() {
                 onDeleteAllHistory = {},
                 onExportBackup = {},
                 onRestoreBackup = {},
+                onOpenAbout = {},
             )
         }
     }
