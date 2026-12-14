@@ -1,20 +1,27 @@
-// Logic for generating upcoming prayer notifications
+// Pure function producing the ordered list of upcoming prayer notifications
 
 #ifndef WAQT_NOTIFICATION_GENERATOR_HPP
 #define WAQT_NOTIFICATION_GENERATOR_HPP
 
+#include "DateKey.hpp"
 #include "Models.hpp"
-#include "../storage/Database.hpp"
+#include <map>
 #include <vector>
 
 namespace waqt {
 
 class NotificationGenerator {
 public:
+    /**
+     * Builds start and end-warning notifications for `dayCount` logical days beginning at `firstDay`,
+     * skipping prayers already completed according to `statusByDateKey`. Sorted by trigger time.
+     */
     static std::vector<NotificationIntent> generateSchedule(
         int64_t nowUnixTimestampSec,
+        CivilDate firstDay,
+        int dayCount,
         const PreferenceSettings& prefs,
-        Database& db
+        const std::map<std::string, DayStatus>& statusByDateKey
     );
 };
 

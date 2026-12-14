@@ -18,7 +18,6 @@ add_library(
     storage/Database.cpp
     core/AstronomicalMath.cpp
     core/PrayerCalculator.cpp
-    core/FajrShiftDate.cpp
     core/NotificationGenerator.cpp
     core/WaqtEngine.cpp
     bridge/jni_bindings.cpp

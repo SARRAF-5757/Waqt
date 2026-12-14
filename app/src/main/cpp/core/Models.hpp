@@ -1,186 +1,184 @@
-// Data models for the Waqt engine
+// Data models and enums shared by the Waqt engine, storage, and bridge
 
 #ifndef WAQT_MODELS_HPP
 #define WAQT_MODELS_HPP
 
+#include <array>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
-#include <map>
-#include <cstdint>
-#include <chrono>
 
 namespace waqt {
 
-/**
- * Geographic coordinates representation
- */
-struct Coordinates {
-    double latitude{0.0};
-    double longitude{0.0};
+/** The five daily prayers; the integer value is the stable index used in arrays and the UI */
+enum class Prayer : int { Fajr = 0, Dhuhr = 1, Asr = 2, Maghrib = 3, Isha = 4 };
+
+constexpr int PRAYER_COUNT = 5;
+
+/** All prayers in canonical order */
+constexpr std::array<Prayer, PRAYER_COUNT> ALL_PRAYERS = {
+    Prayer::Fajr, Prayer::Dhuhr, Prayer::Asr, Prayer::Maghrib, Prayer::Isha
 };
 
-/**
- * Standard Prayer calculation methods
- */
+/** Stable storage identifier for a prayer (also the ID sent across the JNI bridge) */
+inline const char* prayerId(Prayer prayer) {
+    static constexpr const char* IDS[PRAYER_COUNT] = {"Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"};
+    return IDS[static_cast<int>(prayer)];
+}
+
+/** Parses a storage identifier back into a Prayer, or nullopt for unknown IDs */
+inline std::optional<Prayer> parsePrayer(const std::string& id) {
+    for (Prayer prayer : ALL_PRAYERS) {
+        if (id == prayerId(prayer)) return prayer;
+    }
+    return std::nullopt;
+}
+
+/** Standard prayer time calculation methods */
 enum class CalculationMethod {
-    MoonsightingCommittee,
-    MuslimWorldLeague,
-    Egyptian,
-    Karachi,
-    UmmAlQura,
-    Dubai,
-    NorthAmerica,
-    Kuwait,
-    Qatar,
-    Singapore,
-    Turkey,
-    Tehran
+    MoonsightingCommittee, MuslimWorldLeague, Egyptian, Karachi, UmmAlQura, Dubai,
+    NorthAmerica, Kuwait, Qatar, Singapore, Turkey, Tehran
 };
 
-/**
- * Methods for Asr shadow ratio calculation depending on Madhab
- */
-enum class Madhab {
-    Shafi,  // (Shafi, Maliki, and Hanbali)
-    Hanafi
-};
+/** Asr shadow-ratio convention */
+enum class Madhab { Shafi, Hanafi };
 
-/**
- * User settings stored in persistence layer
- */
+/** How the end of Maghrib is determined */
+enum class MaghribEndMode { TiedToIsha, RedTwilight, WhiteTwilight, FixedMinutes };
+
+/** How the end of Isha is determined */
+enum class IshaEndMode { IslamicMidnight, FirstThird, AstronomicalMidnight, FajrStart };
+
+/** Preference keys as stored in the SQLite key-value table (shared with Kotlin) */
+namespace PrefKey {
+    inline constexpr const char* SHOW_START_TIME = "showStartTime";
+    inline constexpr const char* SHOW_END_TIME = "showEndTime";
+    inline constexpr const char* CALCULATION_METHOD = "calculationMethod";
+    inline constexpr const char* MADHAB = "madhab";
+    inline constexpr const char* THEME_COLOR = "themeColor";
+    inline constexpr const char* END_TIME_OFFSET = "endTimeOffset";
+    inline constexpr const char* LATITUDE = "latitude";
+    inline constexpr const char* LONGITUDE = "longitude";
+    inline constexpr const char* HAS_LOCATION = "hasLocation";
+    inline constexpr const char* HISTORY_MAJOR_VIEW = "historyMajorView";
+    inline constexpr const char* HISTORY_GRANULARITY = "historyGranularity";
+    inline constexpr const char* MAGHRIB_END_MODE = "maghribEndMode";
+    inline constexpr const char* MAGHRIB_END_CUSTOM_MINUTES = "maghribEndCustomMinutes";
+    inline constexpr const char* ISHA_END_MODE = "ishaEndMode";
+    inline constexpr const char* ONE_HAND_MODE = "oneHandMode";
+}
+
+/** Typed user settings. String fields are opaque UI keys the core never interprets */
 struct PreferenceSettings {
     bool showStartTime{true};
     bool showEndTime{true};
-    std::string calculationMethod{"NorthAmerica"};
-    std::string madhab{"hanafi"};
-    std::string themeColor{"#007AFF"};
+    CalculationMethod calculationMethod{CalculationMethod::MoonsightingCommittee};
+    Madhab madhab{Madhab::Shafi};
+    std::string themeColor;
     int endTimeOffset{15};
     double latitude{0.0};
     double longitude{0.0};
     bool hasLocation{false};
-    std::string historyMajorView{"MATRIX"};
-    std::string historyGranularity{"MAX_DAYS"};
-    std::string maghribEndMode{"TIED_TO_ISHA"};
-    double maghribEndCustomAngle{14.0};
+    std::string historyMajorView;
+    std::string historyGranularity;
+    MaghribEndMode maghribEndMode{MaghribEndMode::RedTwilight};
     int maghribEndCustomMinutes{90};
-    std::string ishaEndMode{"ISLAMIC_MIDNIGHT"};
+    IshaEndMode ishaEndMode{IshaEndMode::IslamicMidnight};
+    bool oneHandMode{false};
 };
 
-/**
- * Start and end time points for all 5 prayers (in UNIX timestamp seconds)
- */
-struct PrayerTimesMap {
-    int64_t fajr{0};
-    int64_t fajrEnd{0};    // Sunrise
-    int64_t dhuhr{0};
-    int64_t dhuhrEnd{0};   // Asr
-    int64_t asr{0};
-    int64_t asrEnd{0};     // Maghrib
-    int64_t maghrib{0};
-    int64_t maghribEnd{0}; // Isha
-    int64_t isha{0};
-    int64_t ishaEnd{0};    // Middle of the night
-    bool isValid{false};
+/** Start and end of one prayer window in UNIX seconds (0 when unknown) */
+struct PrayerWindow {
+    int64_t start{0};
+    int64_t end{0};
 };
 
-/**
- * Represents a scheduled notification item
- */
+/** Windows for all five prayers of one logical day, indexed by Prayer */
+using PrayerTimes = std::array<PrayerWindow, PRAYER_COUNT>;
+
+/** Completion record for one prayer */
+struct PrayerStatus {
+    bool completed{false};
+    bool onTime{false};
+};
+
+/** Completion records for all five prayers of one logical day, indexed by Prayer */
+using DayStatus = std::array<PrayerStatus, PRAYER_COUNT>;
+
+/** A notification the Kotlin layer must schedule; Kotlin builds the text */
 struct NotificationIntent {
-    std::string id;
-    std::string title;
-    std::string body;
+    Prayer prayer{Prayer::Fajr};
+    bool isEndWarning{false};
+    int offsetMinutes{0};
     int64_t triggerTimestampSec{0};
-};
-
-/**
- * Daily prayer completion status for a specific dateKey
- */
-struct DayPrayerStatus {
     std::string dateKey;
-    bool fajr{false};
-    bool fajrOnTime{false};
-    bool dhuhr{false};
-    bool dhuhrOnTime{false};
-    bool asr{false};
-    bool asrOnTime{false};
-    bool maghrib{false};
-    bool maghribOnTime{false};
-    bool isha{false};
-    bool ishaOnTime{false};
 };
 
-/**
- * 105-day contribution streak data for each prayer
- */
+/** One prayer's row in the home list */
+struct UIPrayerItem {
+    Prayer prayer{Prayer::Fajr};
+    PrayerWindow window;
+    PrayerStatus status;
+};
+
+/** Everything the Home screen needs for one logical day */
+struct UIHomeState {
+    std::string dateKey;
+    std::array<UIPrayerItem, PRAYER_COUNT> prayers;
+    bool showStartTime{true};
+    bool showEndTime{true};
+    int currentPrayerIndex{-1};  // index of the prayer whose window contains "now", or -1
+};
+
+/** Completion/on-time flags for one prayer over a consecutive day range */
 struct PrayerStreak {
-    std::string prayerId;
+    Prayer prayer{Prayer::Fajr};
     std::vector<bool> completionGrid;
     std::vector<bool> onTimeGrid;
 };
 
+/** Grid data for all prayers over a date range */
 struct StreakGridData {
     int totalDays{0};
-    std::vector<PrayerStreak> streaks;
+    std::array<PrayerStreak, PRAYER_COUNT> streaks;
 };
 
-/**
- * Aggregate statistics for a prayer over a period
- */
+/** Aggregate counts for one prayer over a date range */
 struct PrayerStats {
-    std::string prayerId;
+    Prayer prayer{Prayer::Fajr};
     int onTimeCount{0};
     int lateCount{0};
     int missedCount{0};
 };
 
+/** Aggregate counts for all prayers over a date range */
 struct HistoryStatsData {
     int totalDays{0};
-    std::vector<PrayerStats> stats;
+    std::array<PrayerStats, PRAYER_COUNT> stats;
 };
 
-/**
- * Prayer Names (also used as Identifiers)
- */
-inline const std::vector<std::string> PRAYER_NAMES = {"Fajr", "Dhuhr", "Asr", "Maghrib", "Isha"};
-
-/**
- * UI representation of a single prayer card
- */
-struct UIPrayerItem {
-    std::string id;
-    std::string name;
-    std::string startTimeStr;
-    std::string endTimeStr;
-    int64_t startTime{0};
-    int64_t endTime{0};
-    bool isCompleted{false};
+/** Raw history row used for backup export/import */
+struct PrayerHistoryRecord {
+    std::string dateKey;
+    std::string prayerId;
+    bool completed{false};
     bool isOnTime{false};
 };
 
-/**
- * Individual prayer history record for export/import
- */
-    struct PrayerHistoryRecord {
-        std::string dateKey;
-        std::string prayerId;
-        bool completed{false};
-        bool isOnTime{false};
-    };
+constexpr int CALCULATION_METHOD_COUNT = 12;
 
 /**
- * Full state required for the Home Screen UI
+ * Projected times for today under every selectable option, so Settings can show
+ * "what would this choice mean" next to each one. Arrays follow the enum order of
+ * MaghribEndMode, IshaEndMode, Madhab, and CalculationMethod respectively.
  */
-struct UIHomeState {
-    std::string dateKey;
-    std::vector<UIPrayerItem> prayers;
-    bool showStartTime{true};
-    bool showEndTime{true};
-};
-
-struct EndOptionPreviews {
-    std::vector<std::string> maghribOptions;
-    std::vector<std::string> ishaOptions;
+struct OptionPreviews {
+    std::array<int64_t, 4> maghribEnd{};                              // end of Maghrib per MaghribEndMode
+    std::array<int64_t, 4> ishaEnd{};                                 // end of Isha per IshaEndMode
+    std::array<int64_t, 2> asrStartByMadhab{};                        // start of Asr for Shafi, Hanafi
+    std::array<int64_t, CALCULATION_METHOD_COUNT> fajrByMethod{};     // start of Fajr per CalculationMethod
+    std::array<int64_t, CALCULATION_METHOD_COUNT> ishaByMethod{};     // start of Isha per CalculationMethod
 };
 
 } // namespace waqt

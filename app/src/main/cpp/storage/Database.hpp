@@ -1,9 +1,11 @@
-// SQLite database wrapper for persistent prayer data
+// SQLite persistence for preferences and prayer history
 
 #ifndef WAQT_DATABASE_HPP
 #define WAQT_DATABASE_HPP
 
+#include "../core/DateKey.hpp"
 #include "../core/Models.hpp"
+#include <map>
 #include <string>
 #include <vector>
 
@@ -12,83 +14,44 @@ struct sqlite3;
 namespace waqt {
 
 class Database {
-private:
-    sqlite3* m_db{nullptr};
-    void createTables();    // INTERNAL: helper to initialize the database schema
 public:
-    // constructors and destructors
-    Database();
+    Database() = default;
     ~Database();
+    Database(const Database&) = delete;
+    Database& operator=(const Database&) = delete;
 
-    /**
-     * Opens the SQLite database connection at the specified path
-     */
+    /** Opens (creating if needed) the database file and ensures the schema exists */
     bool open(const std::string& dbPath);
-
-    /**
-     * Closes the SQLite database connection
-     */
     void close();
 
-    /**
-     * Retrieves a single string preference by its key
-     */
-    std::string getPreference(const std::string& key, const std::string& defaultValue);
-
-    /**
-     * Inserts or updates a single string preference
-     */
+    /** Loads every stored preference, applies defaults, and parses typed fields safely */
+    PreferenceSettings getPreferences();
+    /** Writes one raw preference value */
     void setPreference(const std::string& key, const std::string& value);
 
-    /**
-     * Loads all user preference settings into a data struct
-     */
-    PreferenceSettings getPreferences();
+    /** Completion records for one logical day */
+    DayStatus getStatusesForDate(const std::string& dateKey);
+    /** Completion records for every day in [start, end] that has at least one row */
+    std::map<std::string, DayStatus> getStatusesInRange(const std::string& startKey, const std::string& endKey);
+    /** Upserts one prayer's completion record */
+    void setPrayerStatus(const std::string& dateKey, Prayer prayer, bool completed, bool onTime);
 
-    /**
-     * Saves the entire preference settings struct to the database
-     */
-    void savePreferences(const PreferenceSettings& prefs);
+    /** Per-day completion grids for every prayer over [start, end] */
+    StreakGridData getRangeGridData(CivilDate start, CivilDate end);
+    /** On-time / late / missed counts over [start, end]; days after `today` are not counted as missed */
+    HistoryStatsData getRangeStats(CivilDate start, CivilDate end, CivilDate today);
 
-    /**
-     * Checks if a specific prayer was marked as completed on a given date
-     */
-    std::pair<bool, bool> isPrayerCompleted(const std::string& dateKey, const std::string& prayerId);
-
-    /**
-     * Set the completion status of a prayer for a specific date
-     */
-    void setPrayerCompleted(const std::string& dateKey, const std::string& prayerId, bool completed, bool isOnTime);
-
-    /**
-     * Returns the completion status of all prayers for a given date
-     */
-    DayPrayerStatus getStatusesForDate(const std::string& dateKey);
-
-    /**
-     * Compiles historical completion data into a streak grid format for a specific range
-     */
-    StreakGridData getRangeGridData(const std::string& startDateKey, const std::string& endDateKey);
-
-    /**
-     * Calculates aggregate statistics for a specific range
-     */
-    HistoryStatsData getRangeStats(const std::string& startDateKey, const std::string& endDateKey);
-
-    /**
-     * Wipes all records from the database
-     */
     void deleteAllHistory();
-
-    /**
-     * Retrieves all prayer history records ordered by date and prayer ID
-     */
     std::vector<PrayerHistoryRecord> getAllHistory();
-
-    /**
-     * Atomically clears existing history and imports a new batch of prayer records
-     */
+    /** Replaces all history rows in one transaction; rows with unknown prayer IDs or dates are skipped */
     bool replaceAllHistory(const std::vector<PrayerHistoryRecord>& records);
+
+private:
+    sqlite3* m_db{nullptr};
+
+    void createTables();
+    std::map<std::string, std::string> loadAllPreferences();
+    void execute(const char* sql);
 };
 
 } // namespace waqt

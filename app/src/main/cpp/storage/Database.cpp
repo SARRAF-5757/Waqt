@@ -1,73 +1,102 @@
-// SQLite database wrapper for persistent prayer data
+// SQLite persistence for preferences and prayer history
 
 #include "Database.hpp"
+#include "../core/PrayerCalculator.hpp"
 #include "sqlite3.h"
-#include <iostream>
-#include <sstream>
-#include <ctime>
-#include <map>
+#include <algorithm>
+#include <cstdlib>
 
 namespace waqt {
 
-// constructors and destructors
-Database::Database() = default;
-Database::~Database() {
-    close();
+namespace {
+
+/** Single source of truth for preference defaults */
+namespace Defaults {
+    constexpr bool SHOW_START_TIME = true;
+    constexpr bool SHOW_END_TIME = true;
+    constexpr const char* CALCULATION_METHOD = "MoonsightingCommittee";
+    constexpr const char* MADHAB = "shafi";
+    constexpr const char* THEME_COLOR = "dynamic";
+    constexpr int END_TIME_OFFSET = 15;
+    constexpr const char* HISTORY_MAJOR_VIEW = "MATRIX";
+    constexpr const char* HISTORY_GRANULARITY = "MAX_DAYS";
+    constexpr const char* MAGHRIB_END_MODE = "RED_TWILIGHT";
+    constexpr int MAGHRIB_END_CUSTOM_MINUTES = 90;
+    constexpr const char* ISHA_END_MODE = "ISLAMIC_MIDNIGHT";
+    constexpr bool ONE_HAND_MODE = false;
 }
 
-/**
- * INTERNAL: helper to initialize the database schema
- */
-void Database::createTables() {
+/** Reads a value or the default when the key is missing */
+std::string valueOr(const std::map<std::string, std::string>& map, const char* key, const std::string& fallback) {
+    auto it = map.find(key);
+    return it == map.end() ? fallback : it->second;
+}
+
+/** Parses an int, falling back when the text is not a complete number */
+int parseIntOr(const std::string& text, int fallback) {
+    if (text.empty()) return fallback;
+    char* end = nullptr;
+    long value = std::strtol(text.c_str(), &end, 10);
+    return (end && *end == '\0') ? static_cast<int>(value) : fallback;
+}
+
+/** Parses a double, falling back when the text is not a complete number */
+double parseDoubleOr(const std::string& text, double fallback) {
+    if (text.empty()) return fallback;
+    char* end = nullptr;
+    double value = std::strtod(text.c_str(), &end);
+    return (end && *end == '\0') ? value : fallback;
+}
+
+/** Copies a nullable SQLite text column into a std::string */
+std::string columnText(sqlite3_stmt* stmt, int column) {
+    const unsigned char* text = sqlite3_column_text(stmt, column);
+    return text ? reinterpret_cast<const char*>(text) : "";
+}
+
+/** RAII wrapper so every prepared statement is finalized */
+struct Statement {
+    sqlite3_stmt* stmt{nullptr};
+    Statement(sqlite3* db, const char* sql) {
+        if (db) sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
+    }
+    ~Statement() { if (stmt) sqlite3_finalize(stmt); }
+    bool ok() const { return stmt != nullptr; }
+    void bindText(int index, const std::string& value) { sqlite3_bind_text(stmt, index, value.c_str(), -1, SQLITE_TRANSIENT); }
+    void bindInt(int index, int value) { sqlite3_bind_int(stmt, index, value); }
+    bool step() { return sqlite3_step(stmt) == SQLITE_ROW; }
+    bool done() { return sqlite3_step(stmt) == SQLITE_DONE; }
+};
+
+} // namespace
+
+Database::~Database() { close(); }
+
+void Database::execute(const char* sql) {
     if (!m_db) return;
-    const char* sqlPrefs =
-            "CREATE TABLE IF NOT EXISTS preferences ("
-            "  key TEXT PRIMARY KEY, "
-            "  value TEXT"
-            ");";
-
-    const char* sqlHistory =
-            "CREATE TABLE IF NOT EXISTS history ("
-            "  date_key TEXT, "
-            "  prayer_id TEXT, "
-            "  completed INTEGER, "
-            "  is_on_time INTEGER DEFAULT 0, "
-            "  PRIMARY KEY (date_key, prayer_id)"
-            ");";
-
-    char* errMsgs = nullptr;
-    sqlite3_exec(m_db, sqlPrefs, nullptr, nullptr, &errMsgs);
-    if (errMsgs)
-        sqlite3_free(errMsgs);
-
-    sqlite3_exec(m_db, sqlHistory, nullptr, nullptr, &errMsgs);
-    if (errMsgs)
-        sqlite3_free(errMsgs);
-
-    sqlite3_exec(m_db, "PRAGMA user_version = 1;", nullptr, nullptr, nullptr);
+    char* errorMessage = nullptr;
+    sqlite3_exec(m_db, sql, nullptr, nullptr, &errorMessage);
+    if (errorMessage) sqlite3_free(errorMessage);
 }
 
-/**
- * Opens the SQLite database connection at the specified path
- */
+void Database::createTables() {
+    execute("CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT);");
+    execute("CREATE TABLE IF NOT EXISTS history ("
+            "  date_key TEXT, prayer_id TEXT, completed INTEGER, is_on_time INTEGER DEFAULT 0,"
+            "  PRIMARY KEY (date_key, prayer_id));");
+    execute("PRAGMA user_version = 1;");
+}
+
 bool Database::open(const std::string& dbPath) {
-    if (m_db)
+    close();
+    if (sqlite3_open(dbPath.c_str(), &m_db) != SQLITE_OK) {
         close();
-    int rc = sqlite3_open(dbPath.c_str(), &m_db);
-    if (rc != SQLITE_OK) {
-        if (m_db) {
-            sqlite3_close(m_db);
-            m_db = nullptr;
-        }
         return false;
     }
     createTables();
     return true;
 }
 
-/**
- * Closes the SQLite database connection
- */
 void Database::close() {
     if (m_db) {
         sqlite3_close(m_db);
@@ -75,390 +104,181 @@ void Database::close() {
     }
 }
 
-/**
- * Retrieves a single string preference by its key
- */
-std::string Database::getPreference(const std::string& key, const std::string& defaultValue) {
-    if (!m_db)
-        return defaultValue;
-    const char* sql = "SELECT value FROM preferences WHERE key = ?;";
-    sqlite3_stmt* stmt = nullptr;
-    std::string result = defaultValue;
-
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(stmt, 1, key.c_str(), -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            const unsigned char* val = sqlite3_column_text(stmt, 0);
-            if (val) {
-                result = reinterpret_cast<const char*>(val);
-            }
-        }
+std::map<std::string, std::string> Database::loadAllPreferences() {
+    std::map<std::string, std::string> values;
+    Statement query(m_db, "SELECT key, value FROM preferences;");
+    while (query.ok() && query.step()) {
+        values[columnText(query.stmt, 0)] = columnText(query.stmt, 1);
     }
-    if (stmt)
-        sqlite3_finalize(stmt);
-    return result;
+    return values;
 }
 
-/**
- * Inserts or updates a single string preference
- */
-void Database::setPreference(const std::string& key, const std::string& value) {
-    if (!m_db)
-        return;
-    const char* sql = "INSERT OR REPLACE INTO preferences (key, value) VALUES (?, ?);";
-    sqlite3_stmt* stmt = nullptr;
-
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(stmt, 1, key.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt, 2, value.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_step(stmt);
-    }
-    if (stmt)
-        sqlite3_finalize(stmt);
-}
-
-/**
- * Loads all user preference settings into a data struct
- */
 PreferenceSettings Database::getPreferences() {
+    auto raw = loadAllPreferences();
     PreferenceSettings prefs;
-    prefs.showStartTime = (getPreference("showStartTime", "true") == "true");
-    prefs.showEndTime = (getPreference("showEndTime", "true") == "true");
-    prefs.calculationMethod = getPreference("calculationMethod", "MoonsightingCommittee");
-    prefs.madhab = getPreference("madhab", "shafi");
-    prefs.themeColor = getPreference("themeColor", "Material You");
-    prefs.endTimeOffset = std::stoi(getPreference("endTimeOffset", "15"));
-    prefs.latitude = std::stod(getPreference("latitude", "0.0"));
-    prefs.longitude = std::stod(getPreference("longitude", "0.0"));
-    prefs.hasLocation = (getPreference("hasLocation", "false") == "true");
-    prefs.historyMajorView = getPreference("historyMajorView", "MATRIX");
-    prefs.historyGranularity = getPreference("historyGranularity", "MAX_DAYS");
-    prefs.maghribEndMode = getPreference("maghribEndMode", "TIED_TO_ISHA");
-    prefs.maghribEndCustomAngle = std::stod(getPreference("maghribEndCustomAngle", "14.0"));
-    prefs.maghribEndCustomMinutes = std::stoi(getPreference("maghribEndCustomMinutes", "90"));
-    prefs.ishaEndMode = getPreference("ishaEndMode", "ISLAMIC_MIDNIGHT");
+    prefs.showStartTime = valueOr(raw, PrefKey::SHOW_START_TIME, Defaults::SHOW_START_TIME ? "true" : "false") == "true";
+    prefs.showEndTime = valueOr(raw, PrefKey::SHOW_END_TIME, Defaults::SHOW_END_TIME ? "true" : "false") == "true";
+    prefs.calculationMethod = PrayerCalculator::parseCalculationMethod(valueOr(raw, PrefKey::CALCULATION_METHOD, Defaults::CALCULATION_METHOD));
+    prefs.madhab = PrayerCalculator::parseMadhab(valueOr(raw, PrefKey::MADHAB, Defaults::MADHAB));
+    prefs.themeColor = valueOr(raw, PrefKey::THEME_COLOR, Defaults::THEME_COLOR);
+    prefs.endTimeOffset = parseIntOr(valueOr(raw, PrefKey::END_TIME_OFFSET, ""), Defaults::END_TIME_OFFSET);
+    prefs.latitude = parseDoubleOr(valueOr(raw, PrefKey::LATITUDE, ""), 0.0);
+    prefs.longitude = parseDoubleOr(valueOr(raw, PrefKey::LONGITUDE, ""), 0.0);
+    prefs.hasLocation = valueOr(raw, PrefKey::HAS_LOCATION, "false") == "true";
+    prefs.historyMajorView = valueOr(raw, PrefKey::HISTORY_MAJOR_VIEW, Defaults::HISTORY_MAJOR_VIEW);
+    prefs.historyGranularity = valueOr(raw, PrefKey::HISTORY_GRANULARITY, Defaults::HISTORY_GRANULARITY);
+    prefs.maghribEndMode = PrayerCalculator::parseMaghribEndMode(valueOr(raw, PrefKey::MAGHRIB_END_MODE, Defaults::MAGHRIB_END_MODE));
+    prefs.maghribEndCustomMinutes = parseIntOr(valueOr(raw, PrefKey::MAGHRIB_END_CUSTOM_MINUTES, ""), Defaults::MAGHRIB_END_CUSTOM_MINUTES);
+    prefs.ishaEndMode = PrayerCalculator::parseIshaEndMode(valueOr(raw, PrefKey::ISHA_END_MODE, Defaults::ISHA_END_MODE));
+    prefs.oneHandMode = valueOr(raw, PrefKey::ONE_HAND_MODE, Defaults::ONE_HAND_MODE ? "true" : "false") == "true";
     return prefs;
 }
 
-/**
- * Saves the entire preference settings struct to the database
- */
-void Database::savePreferences(const PreferenceSettings& prefs) {
-    setPreference("showStartTime", prefs.showStartTime ? "true" : "false");
-    setPreference("showEndTime", prefs.showEndTime ? "true" : "false");
-    setPreference("calculationMethod", prefs.calculationMethod);
-    setPreference("madhab", prefs.madhab);
-    setPreference("themeColor", prefs.themeColor);
-    setPreference("endTimeOffset", std::to_string(prefs.endTimeOffset));
-    setPreference("latitude", std::to_string(prefs.latitude));
-    setPreference("longitude", std::to_string(prefs.longitude));
-    setPreference("hasLocation", prefs.hasLocation ? "true" : "false");
-    setPreference("historyMajorView", prefs.historyMajorView);
-    setPreference("historyGranularity", prefs.historyGranularity);
-    setPreference("maghribEndMode", prefs.maghribEndMode);
-    setPreference("maghribEndCustomAngle", std::to_string(prefs.maghribEndCustomAngle));
-    setPreference("maghribEndCustomMinutes", std::to_string(prefs.maghribEndCustomMinutes));
-    setPreference("ishaEndMode", prefs.ishaEndMode);
+void Database::setPreference(const std::string& key, const std::string& value) {
+    Statement upsert(m_db, "INSERT OR REPLACE INTO preferences (key, value) VALUES (?, ?);");
+    if (!upsert.ok()) return;
+    upsert.bindText(1, key);
+    upsert.bindText(2, value);
+    upsert.done();
 }
 
-/**
- * Checks if a specific prayer was marked as completed on a given date
- */
-std::pair<bool, bool> Database::isPrayerCompleted(const std::string& dateKey, const std::string& prayerId) {
-    if (!m_db)
-        return {false, false};
-    const char* sql = "SELECT completed, is_on_time FROM history WHERE date_key = ? AND prayer_id = ?;";
-    sqlite3_stmt* stmt = nullptr;
-    bool completed = false;
-    bool isOnTime = false;
-
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(stmt, 1, dateKey.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt, 2, prayerId.c_str(), -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(stmt) == SQLITE_ROW) {
-            completed = (sqlite3_column_int(stmt, 0) != 0);
-            isOnTime = (sqlite3_column_int(stmt, 1) != 0);
-        }
+DayStatus Database::getStatusesForDate(const std::string& dateKey) {
+    DayStatus status{};
+    Statement query(m_db, "SELECT prayer_id, completed, is_on_time FROM history WHERE date_key = ?;");
+    if (!query.ok()) return status;
+    query.bindText(1, dateKey);
+    while (query.step()) {
+        auto prayer = parsePrayer(columnText(query.stmt, 0));
+        if (!prayer) continue;
+        status[static_cast<int>(*prayer)] = {
+            sqlite3_column_int(query.stmt, 1) != 0,
+            sqlite3_column_int(query.stmt, 2) != 0
+        };
     }
-    if (stmt)
-        sqlite3_finalize(stmt);
-    return {completed, isOnTime};
-}
-
-/**
- * Set the completion status of a prayer for a specific date
- */
-void Database::setPrayerCompleted(const std::string& dateKey, const std::string& prayerId, bool completed, bool isOnTime) {
-    if (!m_db)
-        return;
-    const char* sql = "INSERT OR REPLACE INTO history (date_key, prayer_id, completed, is_on_time) VALUES (?, ?, ?, ?);";
-    sqlite3_stmt* stmt = nullptr;
-
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        sqlite3_bind_text(stmt, 1, dateKey.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt, 2, prayerId.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int(stmt, 3, completed ? 1 : 0);
-        sqlite3_bind_int(stmt, 4, isOnTime ? 1 : 0);
-        sqlite3_step(stmt);
-    }
-    if (stmt)
-        sqlite3_finalize(stmt);
-}
-
-/**
- * Returns the completion status of all prayers for a given date
- */
-DayPrayerStatus Database::getStatusesForDate(const std::string& dateKey) {
-    DayPrayerStatus status;
-    status.dateKey = dateKey;
-
-    auto updateStatus = [&](const std::string& pId, bool& completed, bool& isOnTime) {
-        auto res = isPrayerCompleted(dateKey, pId);
-        completed = res.first;
-        isOnTime = res.second;
-    };
-
-    updateStatus("Fajr", status.fajr, status.fajrOnTime);
-    updateStatus("Dhuhr", status.dhuhr, status.dhuhrOnTime);
-    updateStatus("Asr", status.asr, status.asrOnTime);
-    updateStatus("Maghrib", status.maghrib, status.maghribOnTime);
-    updateStatus("Isha", status.isha, status.ishaOnTime);
-
     return status;
 }
 
-/**
- * Compiles completion data into a streak grid format for a specific range
- */
-StreakGridData Database::getRangeGridData(const std::string& startDateKey, const std::string& endDateKey) {
-    StreakGridData gridData;
-
-    int sY = 0, sM = 0, sD = 0, eY = 0, eM = 0, eD = 0;
-    if (std::sscanf(startDateKey.c_str(), "%d-%d-%d", &sY, &sM, &sD) != 3 ||
-        std::sscanf(endDateKey.c_str(), "%d-%d-%d", &eY, &eM, &eD) != 3) {
-        return gridData;
+std::map<std::string, DayStatus> Database::getStatusesInRange(const std::string& startKey, const std::string& endKey) {
+    std::map<std::string, DayStatus> result;
+    Statement query(m_db, "SELECT date_key, prayer_id, completed, is_on_time FROM history WHERE date_key >= ? AND date_key <= ?;");
+    if (!query.ok()) return result;
+    query.bindText(1, startKey);
+    query.bindText(2, endKey);
+    while (query.step()) {
+        auto prayer = parsePrayer(columnText(query.stmt, 1));
+        if (!prayer) continue;
+        result[columnText(query.stmt, 0)][static_cast<int>(*prayer)] = {
+            sqlite3_column_int(query.stmt, 2) != 0,
+            sqlite3_column_int(query.stmt, 3) != 0
+        };
     }
-
-    std::tm tmStart{}, tmEnd{};
-    tmStart.tm_year = sY - 1900;
-    tmStart.tm_mon = sM - 1;
-    tmStart.tm_mday = sD;
-    tmEnd.tm_year = eY - 1900;
-    tmEnd.tm_mon = eM - 1;
-    tmEnd.tm_mday = eD;
-
-    time_t startTime = timegm(&tmStart);
-    time_t endTime = timegm(&tmEnd);
-
-    if (startTime == (time_t)-1 || endTime == (time_t)-1 || endTime < startTime) {
-        return gridData;
-    }
-
-    int numDays = static_cast<int>((endTime - startTime) / 86400) + 1;
-    if (numDays <= 0 || numDays > 3660) {
-        return gridData;
-    }
-    gridData.totalDays = numDays;
-
-    // Query all records in the requested range in one go
-    std::map<std::string, std::map<std::string, std::pair<bool, bool>>> historyMap;
-    if (m_db) {
-        const char* sql = "SELECT date_key, prayer_id, completed, is_on_time FROM history WHERE date_key >= ? AND date_key <= ?;";
-        sqlite3_stmt* stmt = nullptr;
-        if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-            sqlite3_bind_text(stmt, 1, startDateKey.c_str(), -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(stmt, 2, endDateKey.c_str(), -1, SQLITE_TRANSIENT);
-            while (sqlite3_step(stmt) == SQLITE_ROW) {
-                const unsigned char* dk = sqlite3_column_text(stmt, 0);
-                const unsigned char* pi = sqlite3_column_text(stmt, 1);
-                if (dk && pi) {
-                    std::string dKey(reinterpret_cast<const char*>(dk));
-                    std::string pId(reinterpret_cast<const char*>(pi));
-                    bool completed = (sqlite3_column_int(stmt, 2) != 0);
-                    bool isOnTime = (sqlite3_column_int(stmt, 3) != 0);
-                    historyMap[dKey][pId] = {completed, isOnTime};
-                }
-            }
-        }
-        if (stmt) sqlite3_finalize(stmt);
-    }
-
-    // Build the grids from the cached map
-    for (const auto& prayerId : PRAYER_NAMES) {
-        PrayerStreak streak;
-        streak.prayerId = prayerId;
-        streak.completionGrid.resize(numDays, false);
-        streak.onTimeGrid.resize(numDays, false);
-
-        for (int i = 0; i < numDays; ++i) {
-            time_t targetTime = startTime + (i * 86400LL);
-            std::tm tmTargetStruct{};
-            std::tm* tmTarget = gmtime_r(&targetTime, &tmTargetStruct);
-            char buf[32];
-            if (tmTarget) {
-                std::strftime(buf, sizeof(buf), "%Y-%m-%d", tmTarget);
-            } else {
-                std::snprintf(buf, sizeof(buf), "1970-01-01");
-            }
-            std::string dKey(buf);
-
-            auto itDate = historyMap.find(dKey);
-            if (itDate != historyMap.end()) {
-                auto itPrayer = itDate->second.find(prayerId);
-                if (itPrayer != itDate->second.end()) {
-                    streak.completionGrid[i] = itPrayer->second.first;
-                    streak.onTimeGrid[i] = itPrayer->second.second;
-                }
-            }
-        }
-        gridData.streaks.push_back(streak);
-    }
-
-    return gridData;
+    return result;
 }
 
-/**
- * Calculates aggregate statistics for a specific range
- */
-HistoryStatsData Database::getRangeStats(const std::string& startDateKey, const std::string& endDateKey) {
-    HistoryStatsData statsData;
-
-    int sY = 0, sM = 0, sD = 0, eY = 0, eM = 0, eD = 0;
-    if (std::sscanf(startDateKey.c_str(), "%d-%d-%d", &sY, &sM, &sD) != 3 ||
-        std::sscanf(endDateKey.c_str(), "%d-%d-%d", &eY, &eM, &eD) != 3) {
-        return statsData;
-    }
-
-    std::tm tmStart{}, tmEnd{};
-    tmStart.tm_year = sY - 1900; tmStart.tm_mon = sM - 1; tmStart.tm_mday = sD;
-    tmEnd.tm_year = eY - 1900; tmEnd.tm_mon = eM - 1; tmEnd.tm_mday = eD;
-
-    time_t startTime = timegm(&tmStart);
-    time_t endTime = timegm(&tmEnd);
-    if (startTime == (time_t)-1 || endTime == (time_t)-1 || endTime < startTime) {
-        return statsData;
-    }
-    int numDays = static_cast<int>((endTime - startTime) / 86400LL) + 1;
-    if (numDays <= 0 || numDays > 3660) {
-        return statsData;
-    }
-    statsData.totalDays = numDays;
-
-    for (const auto& prayerId : PRAYER_NAMES) {
-        PrayerStats pStats;
-        pStats.prayerId = prayerId;
-
-        if (m_db) {
-            const char* sql = "SELECT COUNT(*), SUM(is_on_time) FROM history "
-                              "WHERE prayer_id = ? AND completed = 1 AND date_key >= ? AND date_key <= ?;";
-            sqlite3_stmt* stmt = nullptr;
-            if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-                sqlite3_bind_text(stmt, 1, prayerId.c_str(), -1, SQLITE_TRANSIENT);
-                sqlite3_bind_text(stmt, 2, startDateKey.c_str(), -1, SQLITE_TRANSIENT);
-                sqlite3_bind_text(stmt, 3, endDateKey.c_str(), -1, SQLITE_TRANSIENT);
-                if (sqlite3_step(stmt) == SQLITE_ROW) {
-                    int completedCount = sqlite3_column_int(stmt, 0);
-                    pStats.onTimeCount = sqlite3_column_int(stmt, 1);
-                    pStats.lateCount = completedCount - pStats.onTimeCount;
-                    pStats.missedCount = std::max(0, numDays - completedCount);
-                }
-            }
-            if (stmt) sqlite3_finalize(stmt);
-        }
-        statsData.stats.push_back(pStats);
-    }
-    return statsData;
+void Database::setPrayerStatus(const std::string& dateKey, Prayer prayer, bool completed, bool onTime) {
+    Statement upsert(m_db, "INSERT OR REPLACE INTO history (date_key, prayer_id, completed, is_on_time) VALUES (?, ?, ?, ?);");
+    if (!upsert.ok()) return;
+    upsert.bindText(1, dateKey);
+    upsert.bindText(2, prayerId(prayer));
+    upsert.bindInt(3, completed ? 1 : 0);
+    upsert.bindInt(4, onTime ? 1 : 0);
+    upsert.done();
 }
 
-/**
- * Wipes all records from the database
- */
+StreakGridData Database::getRangeGridData(CivilDate start, CivilDate end) {
+    StreakGridData grid;
+    int numDays = DateKey::daysBetween(start, end) + 1;
+    if (numDays <= 0 || numDays > 3660) return grid;
+    grid.totalDays = numDays;
+
+    auto statuses = getStatusesInRange(DateKey::format(start), DateKey::format(end));
+
+    for (Prayer prayer : ALL_PRAYERS) {
+        PrayerStreak& streak = grid.streaks[static_cast<int>(prayer)];
+        streak.prayer = prayer;
+        streak.completionGrid.assign(numDays, false);
+        streak.onTimeGrid.assign(numDays, false);
+    }
+    for (int i = 0; i < numDays; ++i) {
+        auto found = statuses.find(DateKey::format(DateKey::addDays(start, i)));
+        if (found == statuses.end()) continue;
+        for (Prayer prayer : ALL_PRAYERS) {
+            int index = static_cast<int>(prayer);
+            grid.streaks[index].completionGrid[i] = found->second[index].completed;
+            grid.streaks[index].onTimeGrid[i] = found->second[index].onTime;
+        }
+    }
+    return grid;
+}
+
+HistoryStatsData Database::getRangeStats(CivilDate start, CivilDate end, CivilDate today) {
+    HistoryStatsData data;
+    int numDays = DateKey::daysBetween(start, end) + 1;
+    if (numDays <= 0 || numDays > 3660) return data;
+    data.totalDays = numDays;
+
+    // Only days up to and including today can be "missed"
+    CivilDate lastCountedDay = std::min(end, today);
+    int elapsedDays = std::max(0, DateKey::daysBetween(start, lastCountedDay) + 1);
+
+    std::string startKey = DateKey::format(start);
+    std::string endKey = DateKey::format(end);
+    for (Prayer prayer : ALL_PRAYERS) {
+        PrayerStats& stats = data.stats[static_cast<int>(prayer)];
+        stats.prayer = prayer;
+        Statement query(m_db, "SELECT COUNT(*), COALESCE(SUM(is_on_time), 0) FROM history "
+                              "WHERE prayer_id = ? AND completed = 1 AND date_key >= ? AND date_key <= ?;");
+        if (!query.ok()) continue;
+        query.bindText(1, prayerId(prayer));
+        query.bindText(2, startKey);
+        query.bindText(3, endKey);
+        if (query.step()) {
+            int completedCount = sqlite3_column_int(query.stmt, 0);
+            stats.onTimeCount = sqlite3_column_int(query.stmt, 1);
+            stats.lateCount = completedCount - stats.onTimeCount;
+            stats.missedCount = std::max(0, elapsedDays - completedCount);
+        }
+    }
+    return data;
+}
+
 void Database::deleteAllHistory() {
-    if (!m_db)
-        return;
-    const char* sql = "DELETE FROM history;";
-    char* errMsgs = nullptr;
-    sqlite3_exec(m_db, sql, nullptr, nullptr, &errMsgs);
-    if (errMsgs)
-        sqlite3_free(errMsgs);
+    execute("DELETE FROM history;");
 }
 
-/**
- * Retrieves all prayer history records ordered by date and prayer ID
- */
 std::vector<PrayerHistoryRecord> Database::getAllHistory() {
     std::vector<PrayerHistoryRecord> records;
-    if (!m_db)
-        return records;
-
-    const char* sql = "SELECT date_key, prayer_id, completed, is_on_time FROM history ORDER BY date_key ASC, prayer_id ASC;";
-    sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        while (sqlite3_step(stmt) == SQLITE_ROW) {
-            PrayerHistoryRecord rec;
-            const unsigned char* dKey = sqlite3_column_text(stmt, 0);
-            const unsigned char* pId = sqlite3_column_text(stmt, 1);
-            if (dKey && pId) {
-                rec.dateKey = reinterpret_cast<const char*>(dKey);
-                rec.prayerId = reinterpret_cast<const char*>(pId);
-                rec.completed = (sqlite3_column_int(stmt, 2) != 0);
-                rec.isOnTime = (sqlite3_column_int(stmt, 3) != 0);
-                records.push_back(rec);
-            }
-        }
+    Statement query(m_db, "SELECT date_key, prayer_id, completed, is_on_time FROM history ORDER BY date_key ASC, prayer_id ASC;");
+    while (query.ok() && query.step()) {
+        records.push_back({
+            columnText(query.stmt, 0),
+            columnText(query.stmt, 1),
+            sqlite3_column_int(query.stmt, 2) != 0,
+            sqlite3_column_int(query.stmt, 3) != 0
+        });
     }
-    if (stmt)
-        sqlite3_finalize(stmt);
     return records;
 }
 
-/**
- * Atomically clears existing history and imports a new batch of prayer records
- */
 bool Database::replaceAllHistory(const std::vector<PrayerHistoryRecord>& records) {
-    if (!m_db)
-        return false;
+    if (!m_db) return false;
+    execute("BEGIN TRANSACTION;");
+    execute("DELETE FROM history;");
 
-    char* errMsg = nullptr;
-    if (sqlite3_exec(m_db, "BEGIN TRANSACTION;", nullptr, nullptr, &errMsg) != SQLITE_OK) {
-        if (errMsg) sqlite3_free(errMsg);
-        return false;
+    Statement insert(m_db, "INSERT OR REPLACE INTO history (date_key, prayer_id, completed, is_on_time) VALUES (?, ?, ?, ?);");
+    bool success = insert.ok();
+    for (const auto& record : records) {
+        if (!success) break;
+        if (!DateKey::parse(record.dateKey) || !parsePrayer(record.prayerId)) continue;
+        insert.bindText(1, record.dateKey);
+        insert.bindText(2, record.prayerId);
+        insert.bindInt(3, record.completed ? 1 : 0);
+        insert.bindInt(4, record.isOnTime ? 1 : 0);
+        success = insert.done();
+        sqlite3_reset(insert.stmt);
     }
 
-    if (sqlite3_exec(m_db, "DELETE FROM history;", nullptr, nullptr, &errMsg) != SQLITE_OK) {
-        if (errMsg) sqlite3_free(errMsg);
-        sqlite3_exec(m_db, "ROLLBACK;", nullptr, nullptr, nullptr);
-        return false;
-    }
-
-    const char* sql = "INSERT OR REPLACE INTO history (date_key, prayer_id, completed, is_on_time) VALUES (?, ?, ?, ?);";
-    sqlite3_stmt* stmt = nullptr;
-    bool success = true;
-
-    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) == SQLITE_OK) {
-        for (const auto& rec : records) {
-            sqlite3_bind_text(stmt, 1, rec.dateKey.c_str(), -1, SQLITE_TRANSIENT);
-            sqlite3_bind_text(stmt, 2, rec.prayerId.c_str(), -1, SQLITE_TRANSIENT);
-            sqlite3_bind_int(stmt, 3, rec.completed ? 1 : 0);
-            sqlite3_bind_int(stmt, 4, rec.isOnTime ? 1 : 0);
-
-            if (sqlite3_step(stmt) != SQLITE_DONE) {
-                success = false;
-                break;
-            }
-            sqlite3_reset(stmt);
-        }
-        sqlite3_finalize(stmt);
-    } else {
-        success = false;
-    }
-
-    if (success) {
-        sqlite3_exec(m_db, "COMMIT;", nullptr, nullptr, nullptr);
-    } else {
-        sqlite3_exec(m_db, "ROLLBACK;", nullptr, nullptr, nullptr);
-    }
-
+    execute(success ? "COMMIT;" : "ROLLBACK;");
     return success;
 }
 

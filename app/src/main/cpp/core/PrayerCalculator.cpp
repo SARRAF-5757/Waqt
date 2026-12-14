@@ -1,219 +1,191 @@
-// Logic for calculating prayer times based on location and date
+// Computes prayer windows for a civil date, plus enum <-> storage-key conversions
 
 #include "PrayerCalculator.hpp"
 #include "AstronomicalMath.hpp"
 #include <cmath>
-#include <ctime>
 
 namespace waqt {
 
-// Maps the CalculationMethod variable from string reading
-CalculationMethod PrayerCalculator::parseCalculationMethod(const std::string& methodStr) {
-    if (methodStr == "MuslimWorldLeague") return CalculationMethod::MuslimWorldLeague;
-    if (methodStr == "Egyptian") return CalculationMethod::Egyptian;
-    if (methodStr == "Karachi") return CalculationMethod::Karachi;
-    if (methodStr == "UmmAlQura") return CalculationMethod::UmmAlQura;
-    if (methodStr == "Dubai") return CalculationMethod::Dubai;
-    if (methodStr == "NorthAmerica") return CalculationMethod::NorthAmerica;
-    if (methodStr == "Kuwait") return CalculationMethod::Kuwait;
-    if (methodStr == "Qatar") return CalculationMethod::Qatar;
-    if (methodStr == "Singapore") return CalculationMethod::Singapore;
-    if (methodStr == "Turkey") return CalculationMethod::Turkey;
-    if (methodStr == "Tehran") return CalculationMethod::Tehran;
+namespace {
+    constexpr double SUNRISE_SUNSET_ANGLE = -0.8333;  // refraction + half the solar disc
+    constexpr double RED_TWILIGHT_ANGLE = 14.0;
+    constexpr double WHITE_TWILIGHT_ANGLE = 18.0;
+}
+
+CalculationMethod PrayerCalculator::parseCalculationMethod(const std::string& key) {
+    if (key == "MuslimWorldLeague") return CalculationMethod::MuslimWorldLeague;
+    if (key == "Egyptian") return CalculationMethod::Egyptian;
+    if (key == "Karachi") return CalculationMethod::Karachi;
+    if (key == "UmmAlQura") return CalculationMethod::UmmAlQura;
+    if (key == "Dubai") return CalculationMethod::Dubai;
+    if (key == "NorthAmerica") return CalculationMethod::NorthAmerica;
+    if (key == "Kuwait") return CalculationMethod::Kuwait;
+    if (key == "Qatar") return CalculationMethod::Qatar;
+    if (key == "Singapore") return CalculationMethod::Singapore;
+    if (key == "Turkey") return CalculationMethod::Turkey;
+    if (key == "Tehran") return CalculationMethod::Tehran;
     return CalculationMethod::MoonsightingCommittee;
 }
 
-// Maps string readings to the Madhab variable
-Madhab PrayerCalculator::parseMadhab(const std::string& madhabStr) {
-    if (madhabStr == "hanafi") return Madhab::Hanafi;
-    return Madhab::Shafi;
-}
-
-// Convert fractional hours UTC on a given YYYY-MM-DD into a UNIX timestamp
-static int64_t hoursUtcToUnixTimestamp(int year, int month, int day, double hoursUtc) {
-    // std::tm - a C++ struct for date/time (year is 1900-based, and month is 0-indexed)
-    std::tm tmTime{};
-    tmTime.tm_year = year - 1900;
-    tmTime.tm_mon = month - 1;
-    tmTime.tm_mday = day;
-
-    // Normalization: If the calculated time is -1.5 hours or 25 hours (Next morning),
-    // shift the day and normalize hours to the 0-24 range
-    while (hoursUtc < 0.0) {
-        hoursUtc += 24.0;
-        tmTime.tm_mday -= 1;
-    }
-    while (hoursUtc >= 24.0) {
-        hoursUtc -= 24.0;
-        tmTime.tm_mday += 1;
-    }
-
-    // Convert fractional hours into total seconds past midnight
-    int totalSeconds = static_cast<int>(std::round(hoursUtc * 3600.0));
-    int hour = totalSeconds / 3600;
-    int minute = (totalSeconds / 60) % 60;
-    int second = totalSeconds % 60;
-
-    tmTime.tm_hour = hour;
-    tmTime.tm_min = minute;
-    tmTime.tm_sec = second;
-    tmTime.tm_isdst = 0; // (UTC)
-
-    // Convert the tm struct into a Unix timestamp
-    return static_cast<int64_t>(timegm(&tmTime));
-}
-
-/**
- * Calculates start and end times for all five daily prayers based on date and user preferences
- */
-PrayerTimesMap PrayerCalculator::calculatePrayerTimes(
-    int year, int month, int day,
-    const PreferenceSettings& prefs
-) {
-    PrayerTimesMap map;
-
-    double latitude = prefs.latitude;
-    double longitude = prefs.longitude;
-    CalculationMethod method = parseCalculationMethod(prefs.calculationMethod);
-    Madhab madhab = parseMadhab(prefs.madhab);
-
-    // Determine the sun's required angle below the horizon for Fajr and Isha
-    double fajrAngle = 18.0;
-    double ishaAngle = 18.0;
-    bool ishaInterval = false;
-    double ishaMinutesOffset = 0.0;
-
+const char* PrayerCalculator::calculationMethodKey(CalculationMethod method) {
     switch (method) {
-        case CalculationMethod::MuslimWorldLeague:
-            fajrAngle = 18.0; ishaAngle = 17.0; break;
-        case CalculationMethod::Egyptian:
-            fajrAngle = 19.5; ishaAngle = 17.5; break;
-        case CalculationMethod::Karachi:
-            fajrAngle = 18.0; ishaAngle = 18.0; break;
-        case CalculationMethod::UmmAlQura:
-            fajrAngle = 18.5; ishaInterval = true; ishaMinutesOffset = 90.0; break;
-        case CalculationMethod::Dubai:
-            fajrAngle = 18.2; ishaAngle = 18.2; break;
-        case CalculationMethod::NorthAmerica:
-            fajrAngle = 15.0; ishaAngle = 15.0; break;
-        case CalculationMethod::Kuwait:
-            fajrAngle = 18.0; ishaAngle = 17.5; break;
-        case CalculationMethod::Qatar:
-            fajrAngle = 18.0; ishaInterval = true; ishaMinutesOffset = 90.0; break;
-        case CalculationMethod::Singapore:
-            fajrAngle = 20.0; ishaAngle = 18.0; break;
-        case CalculationMethod::Turkey:
-            fajrAngle = 18.0; ishaAngle = 17.0; break;
-        case CalculationMethod::Tehran:
-            fajrAngle = 17.7; ishaAngle = 14.0; break;
-        case CalculationMethod::MoonsightingCommittee:
-        default:
-            fajrAngle = 18.0; ishaAngle = 18.0; break;
+        case CalculationMethod::MuslimWorldLeague: return "MuslimWorldLeague";
+        case CalculationMethod::Egyptian: return "Egyptian";
+        case CalculationMethod::Karachi: return "Karachi";
+        case CalculationMethod::UmmAlQura: return "UmmAlQura";
+        case CalculationMethod::Dubai: return "Dubai";
+        case CalculationMethod::NorthAmerica: return "NorthAmerica";
+        case CalculationMethod::Kuwait: return "Kuwait";
+        case CalculationMethod::Qatar: return "Qatar";
+        case CalculationMethod::Singapore: return "Singapore";
+        case CalculationMethod::Turkey: return "Turkey";
+        case CalculationMethod::Tehran: return "Tehran";
+        case CalculationMethod::MoonsightingCommittee: break;
     }
+    return "MoonsightingCommittee";
+}
 
-    // Calculate the sun's position for the current day
-    double julianDay = AstronomicalMath::calculateJulianDay(year, month, day, 12.0);
+Madhab PrayerCalculator::parseMadhab(const std::string& key) {
+    return key == "hanafi" ? Madhab::Hanafi : Madhab::Shafi;
+}
+
+const char* PrayerCalculator::madhabKey(Madhab madhab) {
+    return madhab == Madhab::Hanafi ? "hanafi" : "shafi";
+}
+
+MaghribEndMode PrayerCalculator::parseMaghribEndMode(const std::string& key) {
+    if (key == "RED_TWILIGHT") return MaghribEndMode::RedTwilight;
+    if (key == "WHITE_TWILIGHT") return MaghribEndMode::WhiteTwilight;
+    if (key == "FIXED_MINUTES") return MaghribEndMode::FixedMinutes;
+    return MaghribEndMode::TiedToIsha;
+}
+
+const char* PrayerCalculator::maghribEndModeKey(MaghribEndMode mode) {
+    switch (mode) {
+        case MaghribEndMode::RedTwilight: return "RED_TWILIGHT";
+        case MaghribEndMode::WhiteTwilight: return "WHITE_TWILIGHT";
+        case MaghribEndMode::FixedMinutes: return "FIXED_MINUTES";
+        case MaghribEndMode::TiedToIsha: break;
+    }
+    return "TIED_TO_ISHA";
+}
+
+IshaEndMode PrayerCalculator::parseIshaEndMode(const std::string& key) {
+    if (key == "FIRST_THIRD") return IshaEndMode::FirstThird;
+    if (key == "ASTRONOMICAL_MIDNIGHT") return IshaEndMode::AstronomicalMidnight;
+    if (key == "FAJR_START") return IshaEndMode::FajrStart;
+    return IshaEndMode::IslamicMidnight;
+}
+
+const char* PrayerCalculator::ishaEndModeKey(IshaEndMode mode) {
+    switch (mode) {
+        case IshaEndMode::FirstThird: return "FIRST_THIRD";
+        case IshaEndMode::AstronomicalMidnight: return "ASTRONOMICAL_MIDNIGHT";
+        case IshaEndMode::FajrStart: return "FAJR_START";
+        case IshaEndMode::IslamicMidnight: break;
+    }
+    return "ISLAMIC_MIDNIGHT";
+}
+
+/** Twilight angles per method (Umm Al-Qura and Qatar use a fixed Isha interval) */
+PrayerCalculator::MethodParams PrayerCalculator::methodParams(CalculationMethod method) {
+    switch (method) {
+        case CalculationMethod::MuslimWorldLeague: return {18.0, 17.0, 0.0};
+        case CalculationMethod::Egyptian: return {19.5, 17.5, 0.0};
+        case CalculationMethod::Karachi: return {18.0, 18.0, 0.0};
+        case CalculationMethod::UmmAlQura: return {18.5, 0.0, 90.0};
+        case CalculationMethod::Dubai: return {18.2, 18.2, 0.0};
+        case CalculationMethod::NorthAmerica: return {15.0, 15.0, 0.0};
+        case CalculationMethod::Kuwait: return {18.0, 17.5, 0.0};
+        case CalculationMethod::Qatar: return {18.0, 0.0, 90.0};
+        case CalculationMethod::Singapore: return {20.0, 18.0, 0.0};
+        case CalculationMethod::Turkey: return {18.0, 17.0, 0.0};
+        case CalculationMethod::Tehran: return {17.7, 14.0, 0.0};
+        case CalculationMethod::MoonsightingCommittee: break;
+    }
+    return {18.0, 18.0, 0.0};
+}
+
+/** Solar events for one date; hours may fall outside 0..24 and are resolved by toEpoch */
+PrayerCalculator::SolarDay PrayerCalculator::computeSolarDay(CivilDate date, const PreferenceSettings& prefs, const MethodParams& params) {
+    double julianDay = AstronomicalMath::calculateJulianDay(date.year, date.month, date.day, 12.0);
     double T = AstronomicalMath::calculateJulianCentury(julianDay);
-
-    double declination = AstronomicalMath::calculateSunDeclination(T, latitude);
+    double declination = AstronomicalMath::calculateSunDeclination(T);
     double eot = AstronomicalMath::calculateEquationOfTime(T);
+    double transit = AstronomicalMath::calculateSolarTransit(prefs.longitude, eot);
 
-    double transit = AstronomicalMath::calculateSolarTransit(longitude, eot);   // midway between sunrise and sunset
+    double lat = prefs.latitude;
+    double horizonHourAngle = AstronomicalMath::calculateHourAngleClamped(SUNRISE_SUNSET_ANGLE, lat, declination);
+    int shadowFactor = (prefs.madhab == Madhab::Hanafi) ? 2 : 1;
 
-    // Use trig to find the Hour Angle, or distance from noon
-    int shadowFactor = (madhab == Madhab::Hanafi) ? 2 : 1;
-
-    double sunriseHourAngle = AstronomicalMath::calculateHourAngle(-0.8333, latitude, declination); // refraction + sun disc angle = -0.8333 degrees
-    double sunsetHourAngle =  AstronomicalMath::calculateHourAngle(-0.8333, latitude, declination);
-    double fajrHourAngle = AstronomicalMath::calculateHourAngle(-fajrAngle, latitude, declination);
-    double asrHourAngle = AstronomicalMath::calculateAsrHourAngle(shadowFactor, latitude, declination);
-    double ishaHourAngle = AstronomicalMath::calculateHourAngle(-ishaAngle, latitude, declination);
-
-    // Convert the astronomical angles into actual times of day
-    double fajrHours = transit - fajrHourAngle;
-    double sunriseHours = transit - sunriseHourAngle;
-    double dhuhrHours = transit;
-    double asrHours = transit + asrHourAngle;
-    double maghribHours = transit + sunsetHourAngle;
-    double ishaHours = transit + ishaHourAngle;
-    if (ishaInterval) {
-        ishaHours = maghribHours + (ishaMinutesOffset / 60.0);
+    SolarDay day{};
+    day.declination = declination;
+    day.transit = transit;
+    day.fajr = transit - AstronomicalMath::calculateHourAngleClamped(-params.fajrAngle, lat, declination);
+    day.sunrise = transit - horizonHourAngle;
+    day.asr = transit + AstronomicalMath::calculateAsrHourAngle(shadowFactor, lat, declination);
+    day.sunset = transit + horizonHourAngle;
+    if (params.ishaIntervalMinutes > 0.0) {
+        day.isha = day.sunset + params.ishaIntervalMinutes / 60.0;
+    } else {
+        day.isha = transit + AstronomicalMath::calculateHourAngleClamped(-params.ishaAngle, lat, declination);
     }
+    return day;
+}
 
-    // Calculate Maghrib End
-    double maghribEndHours = ishaHours;
-    if (prefs.maghribEndMode == "FIXED_MINUTES") {
-        maghribEndHours = maghribHours + (prefs.maghribEndCustomMinutes / 60.0);
-    } else if (prefs.maghribEndMode == "RED_TWILIGHT" || prefs.maghribEndMode == "WHITE_TWILIGHT") {
-        double customHourAngle = AstronomicalMath::calculateHourAngle(-prefs.maghribEndCustomAngle, latitude, declination);
-        
-        // calculateHourAngle clamps the value, so check if it would have been NaN
-        double latRad = AstronomicalMath::degreesToRadians(latitude);
-        double decRad = AstronomicalMath::degreesToRadians(declination);
-        double angRad = AstronomicalMath::degreesToRadians(-prefs.maghribEndCustomAngle);
-        double cosH = (std::sin(angRad) - std::sin(latRad) * std::sin(decRad)) / (std::cos(latRad) * std::cos(decRad));
-        
-        if (cosH > 1.0 || cosH < -1.0 || std::isnan(customHourAngle)) {
-            maghribEndHours = maghribHours + (prefs.maghribEndCustomMinutes / 60.0);
-        } else {
-            maghribEndHours = transit + customHourAngle;
+/** UTC midnight of the date plus fractional hours (negative or > 24 simply roll over) */
+int64_t PrayerCalculator::toEpoch(CivilDate date, double utcHours) {
+    return DateKey::utcMidnightSeconds(date) + static_cast<int64_t>(std::llround(utcHours * 3600.0));
+}
+
+PrayerTimes PrayerCalculator::calculatePrayerTimes(CivilDate date, const PreferenceSettings& prefs) {
+    MethodParams params = methodParams(prefs.calculationMethod);
+    SolarDay today = computeSolarDay(date, prefs, params);
+    CivilDate tomorrowDate = DateKey::addDays(date, 1);
+    SolarDay tomorrow = computeSolarDay(tomorrowDate, prefs, params);
+
+    int64_t fajr = toEpoch(date, today.fajr);
+    int64_t sunrise = toEpoch(date, today.sunrise);
+    int64_t dhuhr = toEpoch(date, today.transit);
+    int64_t asr = toEpoch(date, today.asr);
+    int64_t maghrib = toEpoch(date, today.sunset);
+    int64_t isha = toEpoch(date, today.isha);
+    int64_t nextFajr = toEpoch(tomorrowDate, tomorrow.fajr);
+    int64_t nextSunrise = toEpoch(tomorrowDate, tomorrow.sunrise);
+
+    // Maghrib end: twilight modes fall back to fixed minutes when the sun never reaches the angle
+    int64_t maghribEnd = isha;
+    int64_t fixedMaghribEnd = maghrib + static_cast<int64_t>(prefs.maghribEndCustomMinutes) * 60;
+    switch (prefs.maghribEndMode) {
+        case MaghribEndMode::FixedMinutes:
+            maghribEnd = fixedMaghribEnd;
+            break;
+        case MaghribEndMode::RedTwilight:
+        case MaghribEndMode::WhiteTwilight: {
+            double angle = (prefs.maghribEndMode == MaghribEndMode::RedTwilight) ? RED_TWILIGHT_ANGLE : WHITE_TWILIGHT_ANGLE;
+            auto hourAngle = AstronomicalMath::calculateHourAngle(-angle, prefs.latitude, today.declination);
+            maghribEnd = hourAngle ? toEpoch(date, today.transit + *hourAngle) : fixedMaghribEnd;
+            break;
         }
-    } else {
-        // TIED_TO_ISHA
-        maghribEndHours = ishaHours;
+        case MaghribEndMode::TiedToIsha:
+            break;
     }
 
-    // Next day's Fajr for Middle of Night calculation
-    std::tm tmNext{};
-    tmNext.tm_year = year - 1900;
-    tmNext.tm_mon = month - 1;
-    tmNext.tm_mday = day + 1;
-    time_t nextTime = timegm(&tmNext);
-    std::tm tmNextParsedStruct;
-    std::tm* tmNextParsed = gmtime_r(&nextTime, &tmNextParsedStruct);
-
-    double julianDayNext = AstronomicalMath::calculateJulianDay(tmNextParsed->tm_year + 1900, tmNextParsed->tm_mon + 1, tmNextParsed->tm_mday, 12.0);
-    double TNext = AstronomicalMath::calculateJulianCentury(julianDayNext);
-    double decNext = AstronomicalMath::calculateSunDeclination(TNext, latitude);
-    double eotNext = AstronomicalMath::calculateEquationOfTime(TNext);
-    double transitNext = AstronomicalMath::calculateSolarTransit(longitude, eotNext);
-    
-    double fajrHourAngleNext = AstronomicalMath::calculateHourAngle(-fajrAngle, latitude, decNext);
-    double nextFajrHours = transitNext - fajrHourAngleNext;
-    
-    double sunriseHourAngleNext = AstronomicalMath::calculateHourAngle(-0.8333, latitude, decNext);
-    double nextSunriseHours = transitNext - sunriseHourAngleNext;
-
-    // Convert all fractional hours into standard Unix Timestamps
-    int64_t maghribTs = hoursUtcToUnixTimestamp(year, month, day, maghribHours);
-    int64_t nextFajrTs = hoursUtcToUnixTimestamp(tmNextParsed->tm_year + 1900, tmNextParsed->tm_mon + 1, tmNextParsed->tm_mday, nextFajrHours);
-    int64_t nextSunriseTs = hoursUtcToUnixTimestamp(tmNextParsed->tm_year + 1900, tmNextParsed->tm_mon + 1, tmNextParsed->tm_mday, nextSunriseHours);
-
-    int64_t ishaEndTs;
-    if (prefs.ishaEndMode == "ASTRONOMICAL_MIDNIGHT") {
-        ishaEndTs = maghribTs + (nextSunriseTs - maghribTs) / 2;
-    } else if (prefs.ishaEndMode == "FIRST_THIRD") {
-        ishaEndTs = maghribTs + (nextFajrTs - maghribTs) / 3;
-    } else if (prefs.ishaEndMode == "FAJR_START") {
-        ishaEndTs = nextFajrTs;
-    } else {
-        // ISLAMIC_MIDNIGHT
-        ishaEndTs = maghribTs + (nextFajrTs - maghribTs) / 2;
+    int64_t ishaEnd = 0;
+    switch (prefs.ishaEndMode) {
+        case IshaEndMode::AstronomicalMidnight: ishaEnd = maghrib + (nextSunrise - maghrib) / 2; break;
+        case IshaEndMode::FirstThird: ishaEnd = maghrib + (nextFajr - maghrib) / 3; break;
+        case IshaEndMode::FajrStart: ishaEnd = nextFajr; break;
+        case IshaEndMode::IslamicMidnight: ishaEnd = maghrib + (nextFajr - maghrib) / 2; break;
     }
 
-    map.fajr = hoursUtcToUnixTimestamp(year, month, day, fajrHours);
-    map.fajrEnd = hoursUtcToUnixTimestamp(year, month, day, sunriseHours);
-    map.dhuhr = hoursUtcToUnixTimestamp(year, month, day, dhuhrHours);
-    map.dhuhrEnd = hoursUtcToUnixTimestamp(year, month, day, asrHours);
-    map.asr = hoursUtcToUnixTimestamp(year, month, day, asrHours);
-    map.asrEnd = maghribTs;
-    map.maghrib = maghribTs;
-    map.maghribEnd = hoursUtcToUnixTimestamp(year, month, day, maghribEndHours);
-    map.isha = hoursUtcToUnixTimestamp(year, month, day, ishaHours);
-    map.ishaEnd = ishaEndTs;
-    map.isValid = true;
-
-    return map;
+    PrayerTimes times{};
+    times[static_cast<int>(Prayer::Fajr)] = {fajr, sunrise};
+    times[static_cast<int>(Prayer::Dhuhr)] = {dhuhr, asr};
+    times[static_cast<int>(Prayer::Asr)] = {asr, maghrib};
+    times[static_cast<int>(Prayer::Maghrib)] = {maghrib, maghribEnd};
+    times[static_cast<int>(Prayer::Isha)] = {isha, ishaEnd};
+    return times;
 }
 
 } // namespace waqt
