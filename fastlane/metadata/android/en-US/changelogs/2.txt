@@ -1,8 +1,9 @@
 - New Waqt logo (the previous icon is still available in Settings)
 - Material 3 Expressive redesign with haptics
 - One-hand mode: controls float just above the navigation bar
-- Configurable Maghrib & Isha end times, with projected times shown next to every option
+- Configurable Maghrib & Isha end times, with projected times for every option
 - Custom app font from any .ttf/.otf file
+- Back up & restore settings
 - New About page
 - More reliable reminders, including after midnight
 - Stats no longer count future days as missed

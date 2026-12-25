@@ -54,7 +54,7 @@ If you said yes to any of these questions, you might want to give Waqt a shot.
 - [ ] Ability to navigate back to & edit older dates in the home screen
 - [x] Custom reminder & "custom reminder offset until prayer time expires" option in settings
 - [x] Haptics
-- [x] Backup/Restore data functionality
+- [x] Backup/Restore of prayer history and settings
 - [ ] Ability to keep track of prayer data for as long or delete until a specific date
 - [x] Delete data button
 - [ ] Export history as spreadsheet file

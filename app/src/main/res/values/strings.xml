@@ -82,8 +82,8 @@
 
     <!-- Backup and restore -->
     <string name="section_backup_restore">Backup &amp; restore</string>
-    <string name="export_backup_btn">Export backup</string>
-    <string name="restore_backup_btn">Restore backup</string>
+    <string name="export_backup_btn">Export history</string>
+    <string name="restore_backup_btn">Restore history</string>
     <string name="restore_confirm_title">Restore prayer history</string>
     <string name="restore_confirm_message">This backup contains %1$d prayer records.\n\nRestoring replaces all current prayer history with the records in this file. This cannot be undone.</string>
     <string name="restore">Restore</string>
@@ -92,6 +92,14 @@
     <string name="export_failed">Failed to export backup</string>
     <string name="restore_success">Restored %1$d prayer records</string>
     <string name="restore_failed_invalid">Invalid or corrupted backup file</string>
+    <string name="export_settings_btn">Export settings</string>
+    <string name="restore_settings_btn">Restore settings</string>
+    <string name="restore_settings_confirm_title">Restore settings</string>
+    <string name="restore_settings_confirm_message">Replace your current settings with the ones in this file? Prayer history, location and the custom font are not changed.</string>
+    <string name="export_settings_success">Settings exported</string>
+    <string name="export_settings_failed">Failed to export settings</string>
+    <string name="restore_settings_success">Settings restored</string>
+    <string name="restore_settings_failed_invalid">Not a valid settings backup file</string>
 
     <!-- Danger zone -->
     <string name="section_danger_zone">Danger zone</string>

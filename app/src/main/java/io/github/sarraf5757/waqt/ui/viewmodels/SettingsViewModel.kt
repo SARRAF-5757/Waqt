@@ -1,4 +1,4 @@
-// State for the Settings screen: preferences, option previews, custom font, and backup/restore
+// State for the Settings screen: preferences, option previews, custom font, and history & settings backup/restore
 
 package io.github.sarraf5757.waqt.ui.viewmodels
 
@@ -7,6 +7,8 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.sarraf5757.waqt.R
+import io.github.sarraf5757.waqt.backup.SettingsBackup
+import io.github.sarraf5757.waqt.backup.SettingsBackupPayload
 import io.github.sarraf5757.waqt.bridge.NativeModels
 import io.github.sarraf5757.waqt.bridge.WaqtNativeBridge
 import io.github.sarraf5757.waqt.ui.PrayerFormat
@@ -40,6 +42,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     private val _pendingRestorePayload = MutableStateFlow<NativeModels.HistoryBackupPayload?>(null)
     val pendingRestorePayload: StateFlow<NativeModels.HistoryBackupPayload?> = _pendingRestorePayload.asStateFlow()
+
+    /** Checked settings from a settings backup, waiting for the user to confirm the restore */
+    private val _pendingSettingsRestore = MutableStateFlow<Map<String, String>?>(null)
+    val pendingSettingsRestore: StateFlow<Map<String, String>?> = _pendingSettingsRestore.asStateFlow()
 
     /** One-shot feedback shown as a toast; set back to null once displayed */
     private val _userMessage = MutableStateFlow<String?>(null)
@@ -185,7 +191,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 for (record in payload.history) {
                     if (isValidRecord(record)) validRecords.add(record)
                 }
-                if (validRecords.isEmpty() && payload.history.isNotEmpty()) {
+                // Empty too, so a settings backup picked by mistake can't wipe the history
+                if (validRecords.isEmpty()) {
                     postMessage(R.string.restore_failed_invalid, isError = true)
                 } else {
                     // copy() = same payload with only the named fields changed (data class feature)
@@ -212,6 +219,56 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         _pendingRestorePayload.value = null
     }
 
+    /** Writes the current settings as JSON to the document the user picked */
+    fun exportSettings(uri: Uri) {
+        viewModelScope.launch {
+            val settings = withContext(Dispatchers.IO) { WaqtNativeBridge.getPreferences() }
+            if (settings == null) {
+                postMessage(R.string.export_settings_failed, isError = true)
+            } else {
+                val payload = SettingsBackupPayload(appVersion = appVersion, settings = SettingsBackup.fromPreferences(settings))
+                val jsonString = backupJson.encodeToString(SettingsBackupPayload.serializer(), payload)
+                val written = withContext(Dispatchers.IO) { writeTextToUri(uri, jsonString) }
+                if (written) {
+                    postMessage(R.string.export_settings_success)
+                } else {
+                    postMessage(R.string.export_settings_failed, isError = true)
+                }
+            }
+        }
+    }
+
+    /** Parses and checks a settings backup, then asks for confirmation via pendingSettingsRestore */
+    fun prepareSettingsRestore(uri: Uri) {
+        viewModelScope.launch {
+            val jsonString = withContext(Dispatchers.IO) { readTextFromUri(uri) }
+            val payload = if (jsonString == null) null else parseSettingsBackup(jsonString)
+            val settings = if (payload == null) emptyMap() else SettingsBackup.validEntries(payload.settings)
+            if (settings.isEmpty()) {
+                postMessage(R.string.restore_settings_failed_invalid, isError = true)
+            } else {
+                _pendingSettingsRestore.value = settings
+            }
+        }
+    }
+
+    /** Stores every checked setting; the screens reload through preferenceUpdates */
+    fun confirmSettingsRestore(settings: Map<String, String>) {
+        viewModelScope.launch {
+            _pendingSettingsRestore.value = null
+            withContext(Dispatchers.IO) {
+                for (entry in settings.entries) {
+                    WaqtNativeBridge.updatePreference(entry.key, entry.value)
+                }
+            }
+            postMessage(R.string.restore_settings_success)
+        }
+    }
+
+    fun dismissSettingsRestoreDialog() {
+        _pendingSettingsRestore.value = null
+    }
+
     fun clearUserMessage() {
         _userMessage.value = null
     }
@@ -235,6 +292,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private fun parseBackup(jsonString: String): NativeModels.HistoryBackupPayload? {
         return try {
             backupJson.decodeFromString(NativeModels.HistoryBackupPayload.serializer(), jsonString)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** Decodes a settings backup JSON string; null when it is not a valid settings backup */
+    private fun parseSettingsBackup(jsonString: String): SettingsBackupPayload? {
+        return try {
+            backupJson.decodeFromString(SettingsBackupPayload.serializer(), jsonString)
         } catch (e: Exception) {
             null
         }

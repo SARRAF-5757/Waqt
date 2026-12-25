@@ -1,4 +1,4 @@
-// Settings screen: reminders, calculation options, appearance, backup, and the danger zone
+// Settings screen: reminders, calculation options, appearance, history & settings backup, and the danger zone
 //
 // Structure: SettingsScreen (ViewModel, file pickers, toasts) -> SettingsScreenContent (layout) ->
 // small building blocks at the bottom of this file (SettingsCard, ChoiceRow, SliderSetting,
@@ -110,6 +110,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, contentPadding: PaddingValues, 
     val userMessage = viewModel.userMessage.collectAsState().value
     val userMessageIsError = viewModel.userMessageIsError.collectAsState().value
     val pendingRestorePayload = viewModel.pendingRestorePayload.collectAsState().value
+    val pendingSettingsRestore = viewModel.pendingSettingsRestore.collectAsState().value
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
 
@@ -119,6 +120,12 @@ fun SettingsScreen(viewModel: SettingsViewModel, contentPadding: PaddingValues, 
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.prepareRestore(uri)
+    }
+    val settingsExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) viewModel.exportSettings(uri)
+    }
+    val settingsImportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.prepareSettingsRestore(uri)
     }
     val fontLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.importFont(uri)
@@ -157,6 +164,8 @@ fun SettingsScreen(viewModel: SettingsViewModel, contentPadding: PaddingValues, 
         onDeleteAllHistory = viewModel::deleteAllHistory,
         onExportBackup = { exportLauncher.launch("waqt_backup_" + LocalDate.now() + ".json") },
         onRestoreBackup = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+        onExportSettings = { settingsExportLauncher.launch("waqt_settings_" + LocalDate.now() + ".json") },
+        onRestoreSettings = { settingsImportLauncher.launch(arrayOf("application/json", "*/*")) },
         onOpenAbout = onOpenAbout,
     )
 
@@ -173,6 +182,23 @@ fun SettingsScreen(viewModel: SettingsViewModel, contentPadding: PaddingValues, 
             },
             dismissButton = {
                 TextButton(onClick = viewModel::dismissRestoreDialog) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+
+    if (pendingSettingsRestore != null) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissSettingsRestoreDialog,
+            title = { Text(stringResource(R.string.restore_settings_confirm_title)) },
+            text = { Text(stringResource(R.string.restore_settings_confirm_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                    viewModel.confirmSettingsRestore(pendingSettingsRestore)
+                }) { Text(stringResource(R.string.restore)) }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissSettingsRestoreDialog) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -200,6 +226,8 @@ fun SettingsScreenContent(
     onDeleteAllHistory: () -> Unit,
     onExportBackup: () -> Unit,
     onRestoreBackup: () -> Unit,
+    onExportSettings: () -> Unit,
+    onRestoreSettings: () -> Unit,
     onOpenAbout: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -458,6 +486,15 @@ fun SettingsScreenContent(
             }
             FilledTonalButton(onClick = onRestoreBackup, modifier = Modifier.weight(1f)) {
                 Text(stringResource(R.string.restore_backup_btn))
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FilledTonalButton(onClick = onExportSettings, modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.export_settings_btn))
+            }
+            FilledTonalButton(onClick = onRestoreSettings, modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.restore_settings_btn))
             }
         }
 
@@ -822,6 +859,8 @@ fun SettingsScreenPreview() {
                 onDeleteAllHistory = {},
                 onExportBackup = {},
                 onRestoreBackup = {},
+                onExportSettings = {},
+                onRestoreSettings = {},
                 onOpenAbout = {},
             )
         }

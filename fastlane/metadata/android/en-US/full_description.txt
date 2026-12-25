@@ -15,5 +15,5 @@ Features:
 * Choice between the new Waqt logo and the legacy app icon
 * One-hand mode that keeps the controls within thumb reach
 * Haptic feedback throughout
-* Backup and restore prayer history records
+* Backup and restore of prayer history and settings
 * Completely offline with no network permissions required
