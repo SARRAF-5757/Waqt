@@ -20,7 +20,7 @@ android {
         applicationId = "io.github.sarraf5757.waqt"
         minSdk = 30
         targetSdk = 37
-        versionCode = 1
+        versionCode = 2
         versionName = "3.0.0"
 
         /**
@@ -81,6 +81,11 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+    // Skip the Google-encrypted dependency blob in the APK (F-Droid rejects it)
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
     packaging {
         resources {

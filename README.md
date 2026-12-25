@@ -45,6 +45,8 @@ If you said yes to any of these questions, you might want to give Waqt a shot.
 - [x] _Waqt_ and location-based prayer notifications
 - [x] _Waqt_ expiration notifications
 - [x] Customizable calculation methods
+- [x] Configurable Maghrib & Isha end times, with projected times shown for every option
+- [x] One-hand mode
 - [x] Graphs that take _Qada_ prayers into account
 - [ ] A more advanced score system to incentivize praying in congregation, within _x_ minutes of Adhan, etc.
 - [x] More ways to represent your history data (Bar charts, Heatmaps, Month view, Year view, etc)

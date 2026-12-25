@@ -8,7 +8,12 @@ Features:
 * Track daily prayer completion with a GitHub contribution graph style streak grid and many other visualization methods
 * Waqt and location-based prayer notifications
 * Get a reminder right before waqt expires
-* Customizable calculation methods and madhab options
+* Customizable calculation methods and madhab options, with projected times shown for each choice
+* Configurable Maghrib and Isha end times
 * Material You dynamic theming and custom color selection
+* Custom app font from any .ttf/.otf file
+* Choice between the new Waqt logo and the legacy app icon
+* One-hand mode that keeps the controls within thumb reach
+* Haptic feedback throughout
 * Backup and restore prayer history records
 * Completely offline with no network permissions required
