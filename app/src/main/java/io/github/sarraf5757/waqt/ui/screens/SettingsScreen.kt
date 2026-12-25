@@ -54,6 +54,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -63,7 +64,6 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -305,7 +305,6 @@ fun SettingsScreenContent(
         SettingsCard {
             // Which times appear on the Home prayer cards
             ListItem(
-                headlineContent = { Text(stringResource(R.string.time_display_label)) },
                 supportingContent = {
                     MultiChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                         SegmentedButton(
@@ -329,11 +328,11 @@ fun SettingsScreenContent(
                     }
                 },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                content = { Text(stringResource(R.string.time_display_label)) },
             )
             SettingsDivider()
             // One-hand mode: Home and History move their controls to the bottom
             ListItem(
-                headlineContent = { Text(stringResource(R.string.one_hand_mode_label)) },
                 supportingContent = { Text(stringResource(R.string.one_hand_mode_desc)) },
                 trailingContent = {
                     Switch(
@@ -345,13 +344,16 @@ fun SettingsScreenContent(
                     )
                 },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.clickable { onUpdateOneHandMode(!settings.oneHandMode) },
+                modifier = Modifier.clickable {
+                    haptics.performHapticFeedback(if (settings.oneHandMode) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)
+                    onUpdateOneHandMode(!settings.oneHandMode)
+                },
+                content = { Text(stringResource(R.string.one_hand_mode_label)) },
             )
             SettingsDivider()
             // App font: tap to pick a .ttf/.otf file; the X returns to the system font.
             // The row itself is rendered in the chosen font, so it doubles as the preview.
             ListItem(
-                headlineContent = { Text(stringResource(R.string.font_label)) },
                 supportingContent = {
                     if (hasCustomFont) {
                         Text(CustomFont.displayName(settings.fontFile), color = MaterialTheme.colorScheme.primary)
@@ -376,6 +378,7 @@ fun SettingsScreenContent(
                 },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                 modifier = Modifier.clickable(onClick = onPickFont),
+                content = { Text(stringResource(R.string.font_label)) },
             )
             SettingsDivider()
             // Accent color: Material You first, then the presets
@@ -572,7 +575,6 @@ private fun SettingsDivider() {
 @Composable
 private fun ChoiceRow(label: String, value: String, detail: String?, onClick: () -> Unit) {
     ListItem(
-        headlineContent = { Text(label) },
         supportingContent = {
             Column {
                 Text(value, color = MaterialTheme.colorScheme.primary)
@@ -584,6 +586,7 @@ private fun ChoiceRow(label: String, value: String, detail: String?, onClick: ()
         trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.clickable(onClick = onClick),
+        content = { Text(label) },
     )
 }
 
@@ -598,30 +601,29 @@ private fun SliderSetting(
     onCommit: (Int) -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
-    // Local copy while dragging; remember(value) resets it when a new stored value arrives
-    val sliderValue = remember(value) { mutableFloatStateOf(value.toFloat()) }
     val steps = ((range.last - range.first) / step - 1).coerceAtLeast(0)
+    // Slider position while dragging; remember(value) resets it when a new stored value arrives
+    val sliderState = remember(value) { SliderState(value.toFloat(), steps, range.first.toFloat()..range.last.toFloat()) }
 
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
             Text(
-                text = valueText(sliderValue.floatValue.roundToInt()),
+                text = valueText(sliderState.value.roundToInt()),
                 style = tabular(MaterialTheme.typography.labelLarge),
                 color = MaterialTheme.colorScheme.primary,
             )
         }
         Slider(
-            value = sliderValue.floatValue,
+            state = sliderState,
             onValueChange = { newValue ->
-                if (newValue.roundToInt() != sliderValue.floatValue.roundToInt()) {
+                val before = sliderState.value.roundToInt()
+                sliderState.value = newValue   // setter snaps to the nearest step
+                if (sliderState.value.roundToInt() != before) {
                     haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
                 }
-                sliderValue.floatValue = newValue
             },
-            onValueChangeFinished = { onCommit(sliderValue.floatValue.roundToInt()) },
-            valueRange = range.first.toFloat()..range.last.toFloat(),
-            steps = steps,
+            onValueChangeFinished = { onCommit(sliderState.value.roundToInt()) },
         )
     }
 }
