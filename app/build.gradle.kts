@@ -9,7 +9,11 @@ plugins {
 
 android {
     namespace = "io.github.sarraf5757.waqt"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "io.github.sarraf5757.waqt"
@@ -17,8 +21,6 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "3.0.0"
-
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         /**
          * NATIVE C++ CONFIGURATION - configure the C++ compiler flags and architecture filters
@@ -37,7 +39,7 @@ android {
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
+            version = "4.1.2"
         }
     }
 
@@ -74,8 +76,8 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
     buildFeatures {
         compose = true
@@ -108,11 +110,6 @@ dependencies {
     implementation(libs.materialkolor)
 
     testImplementation(libs.junit)
-    androidTestImplementation(composeBom)
-    androidTestImplementation(libs.androidx.junit)
-    androidTestImplementation(libs.androidx.espresso.core)
-    androidTestImplementation(libs.androidx.ui.test.junit4)
     debugImplementation(composeBom)
     debugImplementation(libs.androidx.ui.tooling)
-    debugImplementation(libs.androidx.ui.test.manifest)
 }
