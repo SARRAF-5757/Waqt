@@ -89,7 +89,7 @@ bool WaqtEngine::setPrayerCompleted(const std::string& dateKey, const std::strin
 
     bool onTime = false;
     if (completed) {
-        const PrayerWindow& window = timesForDay(*day)[static_cast<int>(*prayer)];
+        const PrayerWindow window = timesForDay(*day)[static_cast<int>(*prayer)];
         onTime = window.start > 0 && window.start <= nowUnixTimestampSec && nowUnixTimestampSec <= window.end;
     }
     m_database.setPrayerStatus(dateKey, *prayer, completed, onTime);

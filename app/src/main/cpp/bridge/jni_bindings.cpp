@@ -3,6 +3,8 @@
 #include <jni.h>
 #include "../core/PrayerCalculator.hpp"
 #include "../core/WaqtEngine.hpp"
+#include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -332,7 +334,12 @@ Java_io_github_sarraf5757_waqt_bridge_WaqtNativeBridge_nativeReplaceAllHistory(
 
     jboolean* completedFlags = env->GetBooleanArrayElements(completed, nullptr);
     jboolean* onTimeFlags = env->GetBooleanArrayElements(isOnTime, nullptr);
-    if (!completedFlags || !onTimeFlags) return JNI_FALSE;
+    if (!completedFlags || !onTimeFlags) {
+        // release whichever one did succeed
+        if (completedFlags) env->ReleaseBooleanArrayElements(completed, completedFlags, JNI_ABORT);
+        if (onTimeFlags) env->ReleaseBooleanArrayElements(isOnTime, onTimeFlags, JNI_ABORT);
+        return JNI_FALSE;
+    }
 
     std::vector<waqt::PrayerHistoryRecord> records;
     records.reserve(static_cast<size_t>(count));
