@@ -1,7 +1,7 @@
 // History screen: streak matrix, monthly calendar, per-prayer stats, and a stacked bar chart
 //
-// Structure: StreakScreen (collects state) -> StreakScreenContent (layout with fixed controls and
-// scrolling cards) -> ViewSwitcher / PeriodChips / PeriodArrows (controls) and
+// Structure: StreakScreen (collects state) -> StreakScreenContent (layout with a pinned ControlPanel
+// over scrolling cards) -> ViewSwitcher / PeriodChips / PeriodArrows (controls) and
 // PrayerMatrixCard / PrayerStatsCard / BarChartCard (one card per visualization).
 
 package io.github.sarraf5757.waqt.ui.screens
@@ -43,6 +43,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,7 +64,11 @@ import androidx.compose.ui.unit.dp
 import io.github.sarraf5757.waqt.R
 import io.github.sarraf5757.waqt.bridge.NativeModels
 import io.github.sarraf5757.waqt.ui.PrayerFormat
+import io.github.sarraf5757.waqt.ui.components.CONTROL_PANEL_GAP
+import io.github.sarraf5757.waqt.ui.components.ControlPanel
 import io.github.sarraf5757.waqt.ui.components.ScreenTitle
+import io.github.sarraf5757.waqt.ui.components.controlPanelBottomShape
+import io.github.sarraf5757.waqt.ui.components.controlPanelTopShape
 import io.github.sarraf5757.waqt.ui.theme.WaqtTheme
 import io.github.sarraf5757.waqt.ui.theme.tabular
 import io.github.sarraf5757.waqt.ui.viewmodels.Granularity
@@ -78,6 +84,9 @@ private val MATRIX_CELL = 16.dp
 private val MATRIX_GAP = 4.dp
 private val CALENDAR_CELL = 24.dp
 private val CALENDAR_GAP = 6.dp
+
+/** Space between History cards */
+private val CARD_GAP = 16.dp
 
 @StringRes
 fun majorViewLabel(view: MajorView): Int {
@@ -129,11 +138,11 @@ fun StreakScreen(viewModel: StreakViewModel, contentPadding: PaddingValues, oneH
 }
 
 /**
- * Stateless History layout. The controls (view switcher, period chips, period arrows) never scroll,
- * so you can page through time while looking at any card.
+ * Stateless History layout. The controls sit in a ControlPanel that never scrolls, and the cards
+ * scroll behind it, so you can page through time while looking at any card.
  *
- *   normal mode   : title, controls, [ scrollable cards ]
- *   one-hand mode : title, [ scrollable cards bottom-aligned ], arrows, period chips, view switcher
+ *   normal mode   : title, [ panel: view switcher, period chips, arrows ] pinned on top of the cards
+ *   one-hand mode : title, cards bottom-aligned, [ panel: arrows, period chips, view switcher ] above the dock
  */
 @Composable
 fun StreakScreenContent(
@@ -152,6 +161,17 @@ fun StreakScreenContent(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
 ) {
+    // Measured panel height, so the cards can scroll fully clear of the panel
+    val panelHeight = remember { mutableStateOf(0.dp) }
+    val clearance = panelHeight.value + CONTROL_PANEL_GAP
+    // Cut the scroll area to the panel's rounded edge so cards can't peek out past its corners:
+    // normal mode at the panel's top, one-hand mode at its bottom (the area ends where the panel does)
+    val scrollClip = if (oneHandMode) {
+        Modifier.padding(bottom = CONTROL_PANEL_GAP).clip(controlPanelBottomShape())
+    } else {
+        Modifier.clip(controlPanelTopShape())
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -160,16 +180,7 @@ fun StreakScreenContent(
     ) {
         ScreenTitle(stringResource(R.string.streak_title))
 
-        if (!oneHandMode) {
-            ViewSwitcher(majorView, onSetMajorView)
-            Spacer(modifier = Modifier.height(12.dp))
-            PeriodChips(majorView, granularity, onSetGranularity)
-            Spacer(modifier = Modifier.height(12.dp))
-            PeriodArrows(dateLabel, canNavigateNext, onPrevious, onNext)
-            Spacer(modifier = Modifier.height(4.dp))
-        }
-
-        // Only the cards scroll
+        // Cards scroll in this box & pass behind the panel drawn on top of them
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (isLoading) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
@@ -178,37 +189,47 @@ fun StreakScreenContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(if (oneHandMode) Alignment.BottomCenter else Alignment.TopCenter)
+                        .then(scrollClip)
                         .verticalScroll(rememberScrollState()),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(if (oneHandMode) 8.dp else clearance))
+                    // Gaps only between cards, so the last card ends exactly where the bottom spacer starts
                     if (majorView == MajorView.MATRIX && streakData != null) {
-                        for (streak in streakData.streaks) {
-                            PrayerMatrixCard(streak = streak, granularity = granularity, range = range)
-                            Spacer(modifier = Modifier.height(16.dp))
+                        for (index in streakData.streaks.indices) {
+                            if (index > 0) Spacer(modifier = Modifier.height(CARD_GAP))
+                            PrayerMatrixCard(streak = streakData.streaks[index], granularity = granularity, range = range)
                         }
                     } else if (majorView == MajorView.STATS && statsData != null) {
-                        for (stats in statsData.stats) {
-                            PrayerStatsCard(stats)
-                            Spacer(modifier = Modifier.height(16.dp))
+                        for (index in statsData.stats.indices) {
+                            if (index > 0) Spacer(modifier = Modifier.height(CARD_GAP))
+                            PrayerStatsCard(statsData.stats[index])
                         }
                     } else if (majorView == MajorView.BAR_CHART && statsData != null) {
                         BarChartCard(statsData)
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    // one-hand: last card stops a gap above the panel (the scroll area already ends at the panel's bottom)
+                    Spacer(modifier = Modifier.height(if (oneHandMode) clearance else CARD_GAP))
                 }
             }
-        }
 
-        if (oneHandMode) {
-            // Reversed order so the most-used control (view switcher) is closest to the thumb
-            Spacer(modifier = Modifier.height(4.dp))
-            PeriodArrows(dateLabel, canNavigateNext, onPrevious, onNext)
-            Spacer(modifier = Modifier.height(12.dp))
-            PeriodChips(majorView, granularity, onSetGranularity)
-            Spacer(modifier = Modifier.height(12.dp))
-            ViewSwitcher(majorView, onSetMajorView)
-            Spacer(modifier = Modifier.height(8.dp))
+            ControlPanel(
+                modifier = Modifier
+                    .align(if (oneHandMode) Alignment.BottomCenter else Alignment.TopCenter)
+                    .padding(bottom = if (oneHandMode) CONTROL_PANEL_GAP else 0.dp),
+                onHeightChanged = { height -> panelHeight.value = height },
+            ) {
+                if (oneHandMode) {
+                    // Reversed order so the most-used control (view switcher) is closest to the thumb
+                    PeriodArrows(dateLabel, canNavigateNext, onPrevious, onNext)
+                    PeriodChips(majorView, granularity, onSetGranularity)
+                    ViewSwitcher(majorView, onSetMajorView)
+                } else {
+                    ViewSwitcher(majorView, onSetMajorView)
+                    PeriodChips(majorView, granularity, onSetGranularity)
+                    PeriodArrows(dateLabel, canNavigateNext, onPrevious, onNext)
+                }
+            }
         }
     }
 }

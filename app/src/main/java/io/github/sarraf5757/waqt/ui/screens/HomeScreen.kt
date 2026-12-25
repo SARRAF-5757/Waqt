@@ -1,8 +1,8 @@
 // Home screen: today's prayers, the current waqt, and day navigation
 //
 // Layout at a glance (see HomeScreenContent):
-//   normal mode   : [ scrollable: logo, day nav, cards ]           top-aligned
-//   one-hand mode : [ scrollable: logo, cards ] bottom-aligned  +  [ pinned day nav above the dock ]
+//   normal mode   : [ scrollable: logo, day nav panel, cards ]     top-aligned
+//   one-hand mode : [ scrollable: logo, cards ] bottom-aligned  +  [ day nav panel floating above the dock ]
 
 package io.github.sarraf5757.waqt.ui.screens
 
@@ -60,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -72,6 +73,8 @@ import androidx.compose.ui.unit.dp
 import io.github.sarraf5757.waqt.R
 import io.github.sarraf5757.waqt.bridge.NativeModels
 import io.github.sarraf5757.waqt.ui.PrayerFormat
+import io.github.sarraf5757.waqt.ui.components.CONTROL_PANEL_GAP
+import io.github.sarraf5757.waqt.ui.components.ControlPanel
 import io.github.sarraf5757.waqt.ui.theme.WaqtTheme
 import io.github.sarraf5757.waqt.ui.theme.effectsTween
 import io.github.sarraf5757.waqt.ui.theme.spatialSpring
@@ -84,6 +87,15 @@ import java.time.format.DateTimeParseException
 
 /** Logo size on the Home screen */
 private val LOGO_SIZE = 176.dp
+
+/** Gap the scroll column puts between its items */
+private val ITEM_GAP = 12.dp
+
+/** Normal mode: extra space above & below the logo, on top of the column gap */
+private val LOGO_GAP = 16.dp
+
+/** Height kept when cropping the logo's transparent top & bottom margins (the circle fills ~69% of the image) */
+private const val LOGO_CROPPED_HEIGHT = 0.72f
 
 /** "Saturday, Nov 14" for a core date key, or empty when the key is missing or malformed */
 private fun formatDateSubtitle(dateKey: String?): String {
@@ -141,7 +153,7 @@ fun HomeScreen(viewModel: HomeViewModel, contentPadding: PaddingValues, oneHandM
 
 /**
  * Stateless layout so previews and the live screen share one implementation.
- * `oneHandMode` bottom-aligns the content and pins the day navigation under it.
+ * `oneHandMode` bottom-aligns the content and floats the day navigation panel above the dock
  */
 @Composable
 fun HomeScreenContent(
@@ -173,13 +185,16 @@ fun HomeScreenContent(
     val dateTitle = stringResource(if (isToday) R.string.day_today else R.string.day_yesterday)
     val dateSubtitle = formatDateSubtitle(homeState?.dateKey)
 
+    // Measured panel height, so the last card can scroll clear of the floating one-hand panel
+    val panelHeight = remember { mutableStateOf(0.dp) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(contentPadding)
             .padding(horizontal = 20.dp),
     ) {
-        // Everything except the pinned one-hand navigation lives in this scrollable area
+        // Scrollable area; in one-hand mode the day navigation panel floats on top of it
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             Column(
                 modifier = Modifier
@@ -187,23 +202,31 @@ fun HomeScreenContent(
                     .align(if (oneHandMode) Alignment.BottomCenter else Alignment.TopCenter)
                     .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(ITEM_GAP),
             ) {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(if (oneHandMode) 8.dp else LOGO_GAP))
 
                 Image(
                     painter = painterResource(R.drawable.splash_icon_dark),
                     contentDescription = stringResource(R.string.waqt_logo_desc),
-                    modifier = Modifier.size(LOGO_SIZE),
+                    // normal mode crops the empty margins, and the bottom padding mirrors the spacer above
+                    modifier = Modifier
+                        .padding(bottom = if (oneHandMode) 0.dp else LOGO_GAP)
+                        .size(width = LOGO_SIZE, height = if (oneHandMode) LOGO_SIZE else LOGO_SIZE * LOGO_CROPPED_HEIGHT),
+                    contentScale = ContentScale.Crop,
                     colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary),
                 )
 
                 if (!oneHandMode) {
-                    DayNavigationRow(dayOffset, dateTitle, dateSubtitle, onPreviousDay, onNextDay)
+                    ControlPanel {
+                        DayNavigationRow(dayOffset, dateTitle, dateSubtitle, onPreviousDay, onNextDay)
+                    }
                 }
 
-                // Extra gap so the first card sits a little lower and is easier to reach
-                Spacer(modifier = Modifier.height(8.dp))
+                // one-hand: extra gap so the first card sits a little lower and is easier to reach
+                if (oneHandMode) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
 
                 if (needsExactAlarmPermission) {
                     ExactAlarmCard(onRequest = onRequestExactAlarm)
@@ -232,13 +255,19 @@ fun HomeScreenContent(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                // one-hand: last card stops a gap above the panel, which floats a gap above the dock
+                // (minus ITEM_GAP, which the column already adds before this spacer)
+                Spacer(modifier = Modifier.height(if (oneHandMode) panelHeight.value + CONTROL_PANEL_GAP * 2 - ITEM_GAP else 16.dp))
             }
-        }
 
-        if (oneHandMode) {
-            // Pinned just above the navigation bar so a thumb can reach it
-            DayNavigationRow(dayOffset, dateTitle, dateSubtitle, onPreviousDay, onNextDay, modifier = Modifier.padding(vertical = 8.dp))
+            if (oneHandMode) {
+                ControlPanel(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = CONTROL_PANEL_GAP),
+                    onHeightChanged = { height -> panelHeight.value = height },
+                ) {
+                    DayNavigationRow(dayOffset, dateTitle, dateSubtitle, onPreviousDay, onNextDay)
+                }
+            }
         }
     }
 

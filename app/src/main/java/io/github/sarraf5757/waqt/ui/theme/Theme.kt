@@ -13,6 +13,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import com.materialkolor.PaletteStyle
 import com.materialkolor.rememberDynamicColorScheme
@@ -26,6 +27,12 @@ const val LEGACY_THEME_KEY_DYNAMIC = "Material You"
 
 fun isDynamicThemeKey(key: String): Boolean {
     return key == THEME_KEY_DYNAMIC || key == LEGACY_THEME_KEY_DYNAMIC
+}
+
+/** Monochrome for gray seeds (TonalSpot would tint them with the seed's hue), TonalSpot for everything else */
+fun paletteStyleFor(seed: Color): PaletteStyle {
+    val isGray = seed.red == seed.green && seed.green == seed.blue
+    return if (isGray) PaletteStyle.Monochrome else PaletteStyle.TonalSpot
 }
 
 /** Bouncy spring for size and shape changes (expressive spatial motion) */
@@ -56,10 +63,11 @@ fun WaqtTheme(
     val colorScheme = if (useDynamic) {
         if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else {
+        val seed = seedColorFor(themeKey)
         rememberDynamicColorScheme(
-            seedColor = seedColorFor(themeKey),
+            seedColor = seed,
             isDark = darkTheme,
-            style = PaletteStyle.TonalSpot,
+            style = paletteStyleFor(seed),
         )
     }
 
