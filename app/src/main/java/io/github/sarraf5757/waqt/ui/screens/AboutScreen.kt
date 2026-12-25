@@ -37,7 +37,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -49,6 +48,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.pm.PackageInfoCompat
 import io.github.sarraf5757.waqt.R
+import io.github.sarraf5757.waqt.ui.components.WaqtLogo
 import io.github.sarraf5757.waqt.ui.theme.WaqtTheme
 
 private const val REPO_URL = "https://github.com/sarraf5757/Waqt"
@@ -79,7 +79,7 @@ private fun openUrl(context: Context, url: String) {
 /** Version header, developer card, project links, and the offline note */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AboutScreen(onBack: () -> Unit) {
+fun AboutScreen(legacyLogo: Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val versionLabel = remember { readVersionLabel(context) }
@@ -113,12 +113,7 @@ fun AboutScreen(onBack: () -> Unit) {
         ) {
             Spacer(modifier = Modifier.height(12.dp))
 
-            Image(
-                painter = painterResource(R.drawable.splash_icon_dark),
-                contentDescription = stringResource(R.string.waqt_logo_desc),
-                modifier = Modifier.size(96.dp),
-                colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary),
-            )
+            WaqtLogo(legacy = legacyLogo, modifier = Modifier.size(96.dp))
             Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium)
             Text(stringResource(R.string.about_tagline), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             if (versionLabel.isNotEmpty()) {
@@ -180,7 +175,7 @@ fun AboutScreen(onBack: () -> Unit) {
 fun AboutScreenPreview() {
     WaqtTheme(themeKey = "#AF52DE") {
         Surface(color = MaterialTheme.colorScheme.background) {
-            AboutScreen(onBack = {})
+            AboutScreen(legacyLogo = false, onBack = {})
         }
     }
 }

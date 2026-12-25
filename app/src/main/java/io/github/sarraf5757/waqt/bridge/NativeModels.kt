@@ -47,6 +47,8 @@ class NativeModels {
         val oneHandMode: Boolean,
         /** File name inside the app's fonts directory; empty means the system font */
         val fontFile: String,
+        /** Old logo for the launcher icon and the in-app logo */
+        val legacyIcon: Boolean,
     )
 
     /**

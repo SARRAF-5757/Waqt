@@ -259,6 +259,13 @@ void testPreferenceParsingIsSafe() {
     CHECK_EQ(engine.getPreferences().fontFile, std::string("Inter-Regular.ttf"));
     engine.updatePreference(PrefKey::FONT_FILE, "");
     CHECK(engine.getPreferences().fontFile.empty());
+
+    // The Waqt logo is the default; the legacy icon is opt-in
+    CHECK(!engine.getPreferences().legacyIcon);
+    engine.updatePreference(PrefKey::LEGACY_ICON, "true");
+    CHECK(engine.getPreferences().legacyIcon);
+    engine.updatePreference(PrefKey::LEGACY_ICON, "garbage");
+    CHECK(!engine.getPreferences().legacyIcon);
 }
 
 void testBackupRoundTrip() {

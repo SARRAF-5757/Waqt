@@ -14,6 +14,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import io.github.sarraf5757.waqt.launcher.AppIcon
 import io.github.sarraf5757.waqt.location.LocationHelper
 import io.github.sarraf5757.waqt.notifications.NotificationScheduler
 import io.github.sarraf5757.waqt.ui.navigation.AppNavigation
@@ -53,6 +54,7 @@ class MainActivity : ComponentActivity() {
             val themeKey = if (prefs == null) THEME_KEY_DYNAMIC else prefs.themeColor
             val fontFile = if (prefs == null) null else CustomFont.fileFor(this, prefs.fontFile)
             val oneHandMode = if (prefs == null) false else prefs.oneHandMode
+            val legacyIcon = if (prefs == null) false else prefs.legacyIcon
 
             WaqtTheme(themeKey = themeKey, fontFile = fontFile) {
                 AppNavigation(
@@ -60,6 +62,7 @@ class MainActivity : ComponentActivity() {
                     streakViewModel = streakViewModel,
                     settingsViewModel = settingsViewModel,
                     oneHandMode = oneHandMode,
+                    legacyIcon = legacyIcon,
                 )
             }
         }
@@ -71,6 +74,15 @@ class MainActivity : ComponentActivity() {
         LocationHelper.refreshLocation(this)
         NotificationScheduler.refresh(this)
         homeViewModel.loadHomeState()
+    }
+
+    /** Leaving the app: switch the launcher icon if the setting changed (safe now that no screen is showing) */
+    override fun onStop() {
+        super.onStop()
+        val prefs = settingsViewModel.prefs.value
+        if (prefs != null) {
+            AppIcon.apply(this, prefs.legacyIcon)
+        }
     }
 
     /** Asks for location and notification permission in one system dialog if any is missing */

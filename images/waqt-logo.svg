@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!--! Waqt logo: the word وقت wrapped around a clock face !-->
+  <!--* Outer ring *-->
+  <path d="M73,512 A439,439 0 1 1 951,512 A439,439 0 1 1 73,512 Z" fill="none" stroke="#000" stroke-width="38" stroke-linecap="round" stroke-linejoin="round"/>
+  <!--* Taa: arc over the top between the two inward ticks *-->
+  <path d="M264.54,480 H179.54 A334,334 0 0 1 834.74,426 H749.74" fill="none" stroke="#000" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <!--* Qaf: lower-left arc into the bottom loop *-->
+  <path d="M264.54,544 H179.54 A334,334 0 0 0 512,846" fill="none" stroke="#000" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <!--* Qaf loop *-->
+  <path d="M478,812 A34,34 0 1 1 546,812 A34,34 0 1 1 478,812 Z" fill="none" stroke="#000" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <!--* Waw loop *-->
+  <path d="M778,512 A34,34 0 1 1 846,512 A34,34 0 1 1 778,512 Z" fill="none" stroke="#000" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <!--* Waw tail *-->
+  <path d="M846,512 A334,334 0 0 1 606,832.5" fill="none" stroke="#000" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <!--* Hour hand *-->
+  <path d="M512,512 L601.1,422.9" fill="none" stroke="#000" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <!--* Minute hand *-->
+  <path d="M512,512 L445.58,668.49" fill="none" stroke="#000" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+  <!--* Clock center *-->
+  <path d="M484,512 A28,28 0 1 1 540,512 A28,28 0 1 1 484,512 Z" fill="#000"/>
+  <!--* Taa dots *-->
+  <path d="M449.52,353.39 A17,17 0 1 1 483.52,353.39 A17,17 0 1 1 449.52,353.39 Z M540.48,353.39 A17,17 0 1 1 574.48,353.39 A17,17 0 1 1 540.48,353.39 Z" fill="#000"/>
+  <!--* Qaf dots *-->
+  <path d="M476,731 A14,14 0 1 1 504,731 A14,14 0 1 1 476,731 Z M520,731 A14,14 0 1 1 548,731 A14,14 0 1 1 520,731 Z" fill="#000"/>
+</svg>

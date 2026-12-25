@@ -71,7 +71,8 @@ val navItems = listOf(
 
 /**
  * Scaffold with the short navigation bar and fade-through transitions between tabs.
- * `oneHandMode` is forwarded to Home and History so they can move their controls to the bottom.
+ * `oneHandMode` is forwarded to Home and History so they can move their controls to the bottom;
+ * `legacyIcon` picks the logo shown on Home and About.
  */
 @Composable
 fun AppNavigation(
@@ -79,6 +80,7 @@ fun AppNavigation(
     streakViewModel: StreakViewModel,
     settingsViewModel: SettingsViewModel,
     oneHandMode: Boolean,
+    legacyIcon: Boolean,
 ) {
     val navController = rememberNavController()
     val haptics = LocalHapticFeedback.current
@@ -125,7 +127,7 @@ fun AppNavigation(
             popExitTransition = { fadeOut(tween(90)) },
         ) {
             composable<HomeRoute> {
-                HomeScreen(viewModel = homeViewModel, contentPadding = innerPadding, oneHandMode = oneHandMode)
+                HomeScreen(viewModel = homeViewModel, contentPadding = innerPadding, oneHandMode = oneHandMode, legacyLogo = legacyIcon)
             }
             composable<HistoryRoute> {
                 StreakScreen(viewModel = streakViewModel, contentPadding = innerPadding, oneHandMode = oneHandMode)
@@ -138,7 +140,7 @@ fun AppNavigation(
                 )
             }
             composable<AboutRoute> {
-                AboutScreen(onBack = { navController.popBackStack() })
+                AboutScreen(legacyLogo = legacyIcon, onBack = { navController.popBackStack() })
             }
         }
     }

@@ -25,6 +25,7 @@ namespace Defaults {
     constexpr const char* ISHA_END_MODE = "ISLAMIC_MIDNIGHT";
     constexpr bool ONE_HAND_MODE = false;
     constexpr const char* FONT_FILE = "";
+    constexpr bool LEGACY_ICON = false;
 }
 
 /** Reads a value or the default when the key is missing */
@@ -133,6 +134,7 @@ PreferenceSettings Database::getPreferences() {
     prefs.ishaEndMode = PrayerCalculator::parseIshaEndMode(valueOr(raw, PrefKey::ISHA_END_MODE, Defaults::ISHA_END_MODE));
     prefs.oneHandMode = valueOr(raw, PrefKey::ONE_HAND_MODE, Defaults::ONE_HAND_MODE ? "true" : "false") == "true";
     prefs.fontFile = valueOr(raw, PrefKey::FONT_FILE, Defaults::FONT_FILE);
+    prefs.legacyIcon = valueOr(raw, PrefKey::LEGACY_ICON, Defaults::LEGACY_ICON ? "true" : "false") == "true";
     return prefs;
 }
 

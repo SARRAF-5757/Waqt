@@ -68,6 +68,7 @@ namespace PrefKey {
     inline constexpr const char* ISHA_END_MODE = "ishaEndMode";
     inline constexpr const char* ONE_HAND_MODE = "oneHandMode";
     inline constexpr const char* FONT_FILE = "fontFile";
+    inline constexpr const char* LEGACY_ICON = "legacyIcon";
 }
 
 /** Typed user settings. String fields are opaque UI keys the core never interprets */
@@ -88,6 +89,7 @@ struct PreferenceSettings {
     IshaEndMode ishaEndMode{IshaEndMode::IslamicMidnight};
     bool oneHandMode{false};
     std::string fontFile;   // file name inside the app's fonts directory; empty = system font
+    bool legacyIcon{false};   // old logo for the launcher & in-app logo instead of the Waqt one
 };
 
 /** Start and end of one prayer window in UNIX seconds (0 when unknown) */

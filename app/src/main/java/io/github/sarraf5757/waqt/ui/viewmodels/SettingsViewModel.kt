@@ -123,6 +123,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         write("oneHandMode", enabled.toString())
     }
 
+    /** MainActivity switches the launcher icon to match once the app goes to the background */
+    fun updateLegacyIcon(legacy: Boolean) {
+        write("legacyIcon", legacy.toString())
+    }
+
     /** Copies the picked font file into app storage and makes it the app font */
     fun importFont(uri: Uri) {
         viewModelScope.launch {

@@ -28,14 +28,36 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:theme="@style/Theme.Waqt.Starting">
+            android:theme="@style/Theme.Waqt.Starting" />
 
-            <!-- This filter tells Android that this Activity is the one to launch from the home screen -->
+        <!--
+            LAUNCHER ICONS - two home screen entries for MainActivity; launcher/AppIcon keeps exactly one enabled
+        -->
+        <activity-alias
+            android:name=".LauncherWaqt"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherLegacy"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_legacy"
+            android:roundIcon="@mipmap/ic_launcher_legacy_round"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <!--
             BROADCAST RECEIVERS - like event listeners that the OS triggers

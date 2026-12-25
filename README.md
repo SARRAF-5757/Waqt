@@ -1,7 +1,10 @@
 # Waqt
 
 <p align="center">
-  <img src="images/icon.png" alt="App Icon" width="50%" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/icon.png" />
+    <img src="images/waqt-logo.svg" alt="Waqt logo" width="50%" />
+  </picture>
 </p>
 
 - Do you tend to wait to pray until the very last minute and sometimes even miss the prayer?
@@ -38,6 +41,7 @@ If you said yes to any of these questions, you might want to give Waqt a shot.
 - [x] Track daily prayer completion with a GitHub contribution graph style streak grid
 - [x] Material You dynamic theming and custom color selection
 - [x] Custom app font from any .ttf/.otf file
+- [x] Choice between the new logo and the legacy app icon
 - [x] _Waqt_ and location-based prayer notifications
 - [x] _Waqt_ expiration notifications
 - [x] Customizable calculation methods

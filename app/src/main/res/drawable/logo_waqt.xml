@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Waqt logo (in-app and splash), converted from images/waqt-logo.svg -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="160dp"
+    android:height="160dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <group android:pivotX="512" android:pivotY="512" android:scaleX="1.1039" android:scaleY="1.1039">
+        <!--* Outer ring *-->
+        <path android:pathData="M73,512 A439,439 0 1 1 951,512 A439,439 0 1 1 73,512 Z" android:strokeColor="@color/logo_color" android:strokeWidth="38" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <!--* Taa: arc over the top between the two inward ticks *-->
+        <path android:pathData="M264.54,480 H179.54 A334,334 0 0 1 834.74,426 H749.74" android:strokeColor="@color/logo_color" android:strokeWidth="30" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <!--* Qaf: lower-left arc into the bottom loop *-->
+        <path android:pathData="M264.54,544 H179.54 A334,334 0 0 0 512,846" android:strokeColor="@color/logo_color" android:strokeWidth="30" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <!--* Qaf loop *-->
+        <path android:pathData="M478,812 A34,34 0 1 1 546,812 A34,34 0 1 1 478,812 Z" android:strokeColor="@color/logo_color" android:strokeWidth="30" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <!--* Waw loop *-->
+        <path android:pathData="M778,512 A34,34 0 1 1 846,512 A34,34 0 1 1 778,512 Z" android:strokeColor="@color/logo_color" android:strokeWidth="30" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <!--* Waw tail *-->
+        <path android:pathData="M846,512 A334,334 0 0 1 606,832.5" android:strokeColor="@color/logo_color" android:strokeWidth="30" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <!--* Hour hand *-->
+        <path android:pathData="M512,512 L601.1,422.9" android:strokeColor="@color/logo_color" android:strokeWidth="30" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <!--* Minute hand *-->
+        <path android:pathData="M512,512 L445.58,668.49" android:strokeColor="@color/logo_color" android:strokeWidth="20" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <!--* Clock center *-->
+        <path android:pathData="M484,512 A28,28 0 1 1 540,512 A28,28 0 1 1 484,512 Z" android:fillColor="@color/logo_color" />
+        <!--* Taa dots *-->
+        <path android:pathData="M449.52,353.39 A17,17 0 1 1 483.52,353.39 A17,17 0 1 1 449.52,353.39 Z M540.48,353.39 A17,17 0 1 1 574.48,353.39 A17,17 0 1 1 540.48,353.39 Z" android:fillColor="@color/logo_color" />
+        <!--* Qaf dots *-->
+        <path android:pathData="M476,731 A14,14 0 1 1 504,731 A14,14 0 1 1 476,731 Z M520,731 A14,14 0 1 1 548,731 A14,14 0 1 1 520,731 Z" android:fillColor="@color/logo_color" />
+    </group>
+</vector>

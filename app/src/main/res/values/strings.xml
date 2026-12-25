@@ -64,6 +64,10 @@
     <string name="start_time">Start time</string>
     <string name="end_time">End time</string>
     <string name="theme_color_label">Accent color</string>
+    <string name="app_icon_label">App icon</string>
+    <string name="app_icon_desc">The home screen icon changes after you leave the app</string>
+    <string name="app_icon_waqt">Waqt</string>
+    <string name="app_icon_legacy">Legacy</string>
     <string name="one_hand_mode_label">One-hand mode</string>
     <string name="one_hand_mode_desc">Moves controls to the bottom of the screen</string>
     <string name="font_label">App font</string>

@@ -84,6 +84,7 @@ import io.github.sarraf5757.waqt.bridge.NativeModels
 import io.github.sarraf5757.waqt.ui.OptionLabel
 import io.github.sarraf5757.waqt.ui.PrayerFormat
 import io.github.sarraf5757.waqt.ui.components.ScreenTitle
+import io.github.sarraf5757.waqt.ui.components.WaqtLogo
 import io.github.sarraf5757.waqt.ui.theme.CustomFont
 import io.github.sarraf5757.waqt.ui.theme.THEME_ACCENT_OPTIONS
 import io.github.sarraf5757.waqt.ui.theme.THEME_KEY_DYNAMIC
@@ -148,6 +149,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, contentPadding: PaddingValues, 
         onUpdateShowEndTime = viewModel::updateShowEndTime,
         onUpdateThemeColor = viewModel::updateThemeColor,
         onUpdateOneHandMode = viewModel::updateOneHandMode,
+        onUpdateLegacyIcon = viewModel::updateLegacyIcon,
         // File managers disagree on font MIME types (font/ttf, application/x-font-ttf, octet-stream),
         // so show every file and let importFont() reject anything that is not a real font.
         onPickFont = { fontLauncher.launch(arrayOf("*/*")) },
@@ -192,6 +194,7 @@ fun SettingsScreenContent(
     onUpdateShowEndTime: (Boolean) -> Unit,
     onUpdateThemeColor: (String) -> Unit,
     onUpdateOneHandMode: (Boolean) -> Unit,
+    onUpdateLegacyIcon: (Boolean) -> Unit,
     onPickFont: () -> Unit,
     onClearFont: () -> Unit,
     onDeleteAllHistory: () -> Unit,
@@ -412,6 +415,37 @@ fun SettingsScreenContent(
                             },
                         )
                     }
+                }
+            }
+            SettingsDivider()
+            // App icon: launcher icon and the logo on Home & About
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Text(stringResource(R.string.app_icon_label), style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    stringResource(R.string.app_icon_desc),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    IconChoice(
+                        legacy = false,
+                        label = stringResource(R.string.app_icon_waqt),
+                        selected = !settings.legacyIcon,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                            onUpdateLegacyIcon(false)
+                        },
+                    )
+                    IconChoice(
+                        legacy = true,
+                        label = stringResource(R.string.app_icon_legacy),
+                        selected = settings.legacyIcon,
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                            onUpdateLegacyIcon(true)
+                        },
+                    )
                 }
             }
         }
@@ -662,6 +696,39 @@ private fun ColorSwatch(color: Color, label: String, selected: Boolean, onClick:
     }
 }
 
+/** Launcher-style tile previewing one app icon, outlined when selected */
+@Composable
+private fun IconChoice(legacy: Boolean, label: String, selected: Boolean, onClick: () -> Unit) {
+    val ring = if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.large) else Modifier
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .width(72.dp)
+            .clip(MaterialTheme.shapes.medium)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(vertical = 4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(60.dp)
+                .clip(MaterialTheme.shapes.large)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .then(ring),
+            contentAlignment = Alignment.Center,
+        ) {
+            WaqtLogo(legacy = legacy, modifier = Modifier.size(56.dp))
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
 /** Radio list dialog for picking one option; `supporting` shows the projected time */
 @Composable
 private fun SingleChoiceDialog(
@@ -731,6 +798,7 @@ fun SettingsScreenPreview() {
         ishaEndMode = "ISLAMIC_MIDNIGHT",
         oneHandMode = false,
         fontFile = "1731650000000-Inter.ttf",
+        legacyIcon = false,
     )
     WaqtTheme(themeKey = "#34C759") {
         Surface(color = MaterialTheme.colorScheme.background) {
@@ -748,6 +816,7 @@ fun SettingsScreenPreview() {
                 onUpdateShowEndTime = {},
                 onUpdateThemeColor = {},
                 onUpdateOneHandMode = {},
+                onUpdateLegacyIcon = {},
                 onPickFont = {},
                 onClearFont = {},
                 onDeleteAllHistory = {},

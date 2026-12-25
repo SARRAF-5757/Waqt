@@ -15,7 +15,6 @@ import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,12 +57,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -75,6 +71,7 @@ import io.github.sarraf5757.waqt.bridge.NativeModels
 import io.github.sarraf5757.waqt.ui.PrayerFormat
 import io.github.sarraf5757.waqt.ui.components.CONTROL_PANEL_GAP
 import io.github.sarraf5757.waqt.ui.components.ControlPanel
+import io.github.sarraf5757.waqt.ui.components.WaqtLogo
 import io.github.sarraf5757.waqt.ui.theme.WaqtTheme
 import io.github.sarraf5757.waqt.ui.theme.effectsTween
 import io.github.sarraf5757.waqt.ui.theme.spatialSpring
@@ -85,16 +82,16 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 
-/** Logo size on the Home screen */
+/** Width of the logo box on the Home screen (the logo's circle covers ~69% of it) */
 private val LOGO_SIZE = 176.dp
 
 /** Gap the scroll column puts between its items */
 private val ITEM_GAP = 12.dp
 
 /** Normal mode: extra space above & below the logo, on top of the column gap */
-private val LOGO_GAP = 16.dp
+private val LOGO_GAP = 24.dp
 
-/** Height kept when cropping the logo's transparent top & bottom margins (the circle fills ~69% of the image) */
+/** Normal mode: box height as a share of its width, trimming the empty space above & below the circle */
 private const val LOGO_CROPPED_HEIGHT = 0.72f
 
 /** "Saturday, Nov 14" for a core date key, or empty when the key is missing or malformed */
@@ -120,7 +117,7 @@ private fun openExactAlarmSettings(context: Context) {
 
 /** Collects ViewModel state and keeps a ticking clock for the countdown */
 @Composable
-fun HomeScreen(viewModel: HomeViewModel, contentPadding: PaddingValues, oneHandMode: Boolean) {
+fun HomeScreen(viewModel: HomeViewModel, contentPadding: PaddingValues, oneHandMode: Boolean, legacyLogo: Boolean) {
     val homeState = viewModel.homeState.collectAsState().value
     val dayOffset = viewModel.dayOffset.collectAsState().value
     val needsExactAlarm = viewModel.needsExactAlarmPermission.collectAsState().value
@@ -142,6 +139,7 @@ fun HomeScreen(viewModel: HomeViewModel, contentPadding: PaddingValues, oneHandM
         nowSec = nowSec.longValue,
         needsExactAlarmPermission = needsExactAlarm,
         oneHandMode = oneHandMode,
+        legacyLogo = legacyLogo,
         contentPadding = contentPadding,
         onPreviousDay = viewModel::previousDay,
         onNextDay = viewModel::nextDay,
@@ -153,7 +151,8 @@ fun HomeScreen(viewModel: HomeViewModel, contentPadding: PaddingValues, oneHandM
 
 /**
  * Stateless layout so previews and the live screen share one implementation.
- * `oneHandMode` bottom-aligns the content and floats the day navigation panel above the dock
+ * `oneHandMode` bottom-aligns the content and floats the day navigation panel above the dock;
+ * `legacyLogo` shows the old logo instead of the Waqt one
  */
 @Composable
 fun HomeScreenContent(
@@ -162,6 +161,7 @@ fun HomeScreenContent(
     nowSec: Long,
     needsExactAlarmPermission: Boolean,
     oneHandMode: Boolean,
+    legacyLogo: Boolean,
     contentPadding: PaddingValues,
     onPreviousDay: () -> Unit,
     onNextDay: () -> Unit,
@@ -206,15 +206,12 @@ fun HomeScreenContent(
             ) {
                 Spacer(modifier = Modifier.height(if (oneHandMode) 8.dp else LOGO_GAP))
 
-                Image(
-                    painter = painterResource(R.drawable.splash_icon_dark),
-                    contentDescription = stringResource(R.string.waqt_logo_desc),
-                    // normal mode crops the empty margins, and the bottom padding mirrors the spacer above
+                // normal mode trims the box to the logo's circle, and the bottom padding mirrors the spacer above
+                WaqtLogo(
+                    legacy = legacyLogo,
                     modifier = Modifier
                         .padding(bottom = if (oneHandMode) 0.dp else LOGO_GAP)
                         .size(width = LOGO_SIZE, height = if (oneHandMode) LOGO_SIZE else LOGO_SIZE * LOGO_CROPPED_HEIGHT),
-                    contentScale = ContentScale.Crop,
-                    colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.primary),
                 )
 
                 if (!oneHandMode) {
@@ -557,6 +554,7 @@ fun HomeScreenPreview() {
                 nowSec = now,
                 needsExactAlarmPermission = true,
                 oneHandMode = false,
+                legacyLogo = false,
                 contentPadding = PaddingValues(16.dp),
                 onPreviousDay = {},
                 onNextDay = {},
@@ -580,6 +578,7 @@ fun HomeScreenOneHandPreview() {
                 nowSec = now,
                 needsExactAlarmPermission = false,
                 oneHandMode = true,
+                legacyLogo = false,
                 contentPadding = PaddingValues(16.dp),
                 onPreviousDay = {},
                 onNextDay = {},
