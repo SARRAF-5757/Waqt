@@ -421,7 +421,12 @@ private fun MonthCalendar(completion: BooleanArray, onTime: BooleanArray, monthS
     val daysInMonth = firstDay.lengthOfMonth()
     val rows = (daysInMonth + leadingBlanks + 6) / 7
 
-    Column(verticalArrangement = Arrangement.spacedBy(CALENDAR_GAP), horizontalAlignment = Alignment.CenterHorizontally) {
+    // Full card width so the grid sits centered, like the 15-week matrix
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(CALENDAR_GAP),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         Row(horizontalArrangement = Arrangement.spacedBy(CALENDAR_GAP)) {
             for (letter in weekdayLetters) {
                 Text(
