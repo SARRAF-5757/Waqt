@@ -1,12 +1,12 @@
 ## Project Context
 
-Waqt is a greenfield Native Android application with a C++ core for prayer tracking, built from scratch to replace a legacy React Native app. It features a UI built in Jetpack Compose, a JNI bridge, and core business logic (astronomical calculations, persistence, and date logic) in pure C++20. There is no React Native, Expo, or JavaScript code.
+Waqt is a greenfield Native Android application with a C++ core for prayer tracking, built from scratch to replace a legacy React Native app. It features a UI built in Jetpack Compose, a JNI bridge, and core business logic (astronomical calculations, persistence, and date logic) in pure C++23. There is no React Native, Expo, or JavaScript code.
 
 ## Stack
 
 **Languages:**
 - Kotlin (Jetpack Compose, MVVM)
-- C++20 (Core math and logic)
+- C++23 (Core math and logic)
 - C (SQLite)
 
 **Frameworks & Tools:**
@@ -22,7 +22,7 @@ The project strictly follows a 3-layer architecture:
 
 1. **Layer 1 (UI - Kotlin/Compose):** Located in `app/src/main/java/io/github/sarraf5757/waqt/`. Very simple, declarative UI. ViewModels expose `StateFlow`s and reload when `WaqtNativeBridge` emits `preferenceUpdates` / `historyUpdates`. Handles OS integrations: `AlarmManager` (`notifications/NotificationScheduler`), `LocationManager` (`location/LocationHelper`), and all display formatting (`ui/PrayerFormat.kt`).
 2. **Layer 2 (Bridge - JNI):** Located in `app/src/main/cpp/bridge/`. Thin adapter only. No business logic. Marshals IDs, timestamps, and flags between Kotlin and C++.
-3. **Layer 3 (Core - C++20):** Located in `app/src/main/cpp/core/` and `app/src/main/cpp/storage/`. Platform-agnostic (no `<jni.h>` in core headers). Handles civil dates (`DateKey.hpp`), prayer math (`PrayerCalculator`), SQLite persistence (`Database`), notification schedule computation (`NotificationGenerator`), and domain rules in `WaqtEngine` (Fajr-shifted days, on-time decisions, preference caching, locking).
+3. **Layer 3 (Core - C++23):** Located in `app/src/main/cpp/core/` and `app/src/main/cpp/storage/`. Platform-agnostic (no `<jni.h>` in core headers). Handles civil dates (`DateKey.hpp`), prayer math (`PrayerCalculator`), SQLite persistence (`Database`), notification schedule computation (`NotificationGenerator`), and domain rules in `WaqtEngine` (Fajr-shifted days, on-time decisions, preference caching, locking).
 
 ## Key Design Rules & Concepts
 

@@ -9,6 +9,7 @@ plugins {
 
 android {
     namespace = "io.github.sarraf5757.waqt"
+    ndkVersion = "30.0.16248370"
     compileSdk {
         version = release(37) {
             minorApiLevel = 2
@@ -23,11 +24,10 @@ android {
         versionName = "3.0.0"
 
         /**
-         * NATIVE C++ CONFIGURATION - configure the C++ compiler flags and architecture filters
+         * NATIVE C++ CONFIGURATION - architecture filters (the C++ standard is set in CMakeLists.txt)
          */
         externalNativeBuild {
             cmake {
-                cppFlags("-std=c++20")
                 abiFilters("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
             }
         }
@@ -39,7 +39,7 @@ android {
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")
-            version = "4.1.2"
+            version = "4.4.5"
         }
     }
 
