@@ -51,7 +51,7 @@ import io.github.sarraf5757.waqt.R
 import io.github.sarraf5757.waqt.ui.components.WaqtLogo
 import io.github.sarraf5757.waqt.ui.theme.WaqtTheme
 
-private const val REPO_URL = "https://github.com/sarraf5757/Waqt"
+private const val REPO_URL = "https://github.com/SARRAF-5757/Waqt"
 private const val ISSUES_URL = "$REPO_URL/issues"
 private const val LICENSE_URL = "$REPO_URL/blob/master/LICENSE"
 

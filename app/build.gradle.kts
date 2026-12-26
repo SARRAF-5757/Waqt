@@ -20,8 +20,8 @@ android {
         applicationId = "io.github.sarraf5757.waqt"
         minSdk = 30
         targetSdk = 37
-        versionCode = 2
-        versionName = "3.0.0"
+        versionCode = 3
+        versionName = "3.0.1"
 
         /**
          * NATIVE C++ CONFIGURATION - architecture filters (the C++ standard is set in CMakeLists.txt)
