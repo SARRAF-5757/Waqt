@@ -1,18 +1,19 @@
 Categories:
-  - Time
+  - Habit Tracker
+  - Religion
 License: GPL-3.0-only
 AuthorName: Sarraf
-SourceCode: https://github.com/sarraf5757/Waqt
-IssueTracker: https://github.com/sarraf5757/Waqt/issues
-Changelog: https://github.com/sarraf5757/Waqt/releases
+SourceCode: https://github.com/SARRAF-5757/Waqt
+IssueTracker: https://github.com/SARRAF-5757/Waqt/issues
+Changelog: https://github.com/SARRAF-5757/Waqt/releases
 
 RepoType: git
-Repo: https://github.com/sarraf5757/Waqt.git
+Repo: https://github.com/SARRAF-5757/Waqt.git
 
 Builds:
-  - versionName: 3.0.0
-    versionCode: 2
-    commit: v3.0.0
+  - versionName: 3.0.1
+    versionCode: 3
+    commit: c88c038c3001b15cfe5d99d075b7e0ea783bc232
     subdir: app
     gradle:
       - yes
@@ -20,5 +21,5 @@ Builds:
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 3.0.0
-CurrentVersionCode: 2
+CurrentVersion: 3.0.1
+CurrentVersionCode: 3
