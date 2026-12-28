@@ -416,12 +416,14 @@ fun PrayerRow(
         label = "prayerCardCorner",
     ).value
     val contentColor = if (prayer.isCompleted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+    val cardShape = RoundedCornerShape(cornerRadius)
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(cardShape)   // keeps the tap ripple inside the rounded corners
             .toggleable(value = prayer.isCompleted, role = Role.Checkbox, onValueChange = { onToggle() }),
-        shape = RoundedCornerShape(cornerRadius),
+        shape = cardShape,
         color = containerColor,
         contentColor = contentColor,
         border = if (isCurrent) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
