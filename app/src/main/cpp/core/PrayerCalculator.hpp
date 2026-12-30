@@ -40,6 +40,7 @@ private:
         double sunset;
         double isha;
         double declination;
+        double seventhOfNight;  // hours; 0 when the high latitude rule doesn't apply
     };
 
     static MethodParams methodParams(CalculationMethod method);

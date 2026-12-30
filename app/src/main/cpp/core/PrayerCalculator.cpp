@@ -2,6 +2,7 @@
 
 #include "PrayerCalculator.hpp"
 #include "AstronomicalMath.hpp"
+#include <algorithm>
 #include <cmath>
 
 namespace waqt {
@@ -10,6 +11,7 @@ namespace {
     constexpr double SUNRISE_SUNSET_ANGLE = -0.8333;  // refraction + half the solar disc
     constexpr double RED_TWILIGHT_ANGLE = 14.0;
     constexpr double WHITE_TWILIGHT_ANGLE = 18.0;
+    constexpr double HIGH_LATITUDE = 48.0;   // from here up, summer twilight can last all night
 }
 
 CalculationMethod PrayerCalculator::parseCalculationMethod(const std::string& key) {
@@ -130,6 +132,18 @@ PrayerCalculator::SolarDay PrayerCalculator::computeSolarDay(CivilDate date, con
     } else {
         day.isha = transit + AstronomicalMath::calculateHourAngleClamped(-params.ishaAngle, lat, declination);
     }
+
+    //# High latitude rule - one seventh of the night
+    // Isha starts at most a seventh of the night after sunset, Fajr at most a seventh before sunrise.
+    // Skipped where the sun doesn't set or rise at all (polar day & night).
+    day.seventhOfNight = 0.0;
+    bool sunSetsAndRises = AstronomicalMath::calculateHourAngle(SUNRISE_SUNSET_ANGLE, lat, declination).has_value();
+    if (std::abs(lat) >= HIGH_LATITUDE && sunSetsAndRises) {
+        double night = 24.0 - (day.sunset - day.sunrise);
+        day.seventhOfNight = night / 7.0;
+        day.isha = std::min(day.isha, day.sunset + day.seventhOfNight);
+        day.fajr = std::max(day.fajr, day.sunrise - day.seventhOfNight);
+    }
     return day;
 }
 
@@ -164,12 +178,19 @@ PrayerTimes PrayerCalculator::calculatePrayerTimes(CivilDate date, const Prefere
         case MaghribEndMode::WhiteTwilight: {
             double angle = (prefs.maghribEndMode == MaghribEndMode::RedTwilight) ? RED_TWILIGHT_ANGLE : WHITE_TWILIGHT_ANGLE;
             auto hourAngle = AstronomicalMath::calculateHourAngle(-angle, prefs.latitude, today.declination);
-            maghribEnd = hourAngle ? toEpoch(date, today.transit + *hourAngle) : fixedMaghribEnd;
+            if (today.seventhOfNight > 0.0) {
+                // same cap as Isha, so Maghrib doesn't jump to fixed minutes the night twilight stops ending
+                double capped = today.sunset + today.seventhOfNight;
+                maghribEnd = toEpoch(date, hourAngle ? std::min(today.transit + *hourAngle, capped) : capped);
+            } else {
+                maghribEnd = hourAngle ? toEpoch(date, today.transit + *hourAngle) : fixedMaghribEnd;
+            }
             break;
         }
         case MaghribEndMode::TiedToIsha:
             break;
     }
+    if (today.seventhOfNight > 0.0) maghribEnd = std::min(maghribEnd, nextFajr);   // ex. fixed minutes in a short night
 
     int64_t ishaEnd = 0;
     switch (prefs.ishaEndMode) {
@@ -178,6 +199,7 @@ PrayerTimes PrayerCalculator::calculatePrayerTimes(CivilDate date, const Prefere
         case IshaEndMode::FajrStart: ishaEnd = nextFajr; break;
         case IshaEndMode::IslamicMidnight: ishaEnd = maghrib + (nextFajr - maghrib) / 2; break;
     }
+    if (ishaEnd <= isha) ishaEnd = nextFajr;   // chosen end comes before the start in short nights; Isha stays valid until Fajr
 
     PrayerTimes times{};
     times[static_cast<int>(Prayer::Fajr)] = {fajr, sunrise};

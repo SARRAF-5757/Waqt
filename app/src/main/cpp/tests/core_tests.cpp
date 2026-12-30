@@ -132,6 +132,33 @@ void testMaghribEndFallsBackWhenTwilightNeverEnds() {
     CHECK_EQ(maghrib.end - maghrib.start, 60 * 60);
 }
 
+/** Reviewer's case: London summer, default settings. Isha must have a real window before the next Fajr */
+void testHighLatitudeSummerIsha() {
+    PreferenceSettings prefs;   // default method, Islamic midnight, red twilight
+    prefs.latitude = 51.5074;
+    prefs.longitude = -0.1278;
+    prefs.hasLocation = true;
+
+    for (CivilDate date : {CivilDate{2026, 5, 20}, CivilDate{2026, 6, 21}}) {
+        PrayerTimes times = PrayerCalculator::calculatePrayerTimes(date, prefs);
+        PrayerTimes tomorrow = PrayerCalculator::calculatePrayerTimes(DateKey::addDays(date, 1), prefs);
+        const PrayerWindow& maghrib = times[index(Prayer::Maghrib)];
+        const PrayerWindow& isha = times[index(Prayer::Isha)];
+        int64_t nextFajr = tomorrow[index(Prayer::Fajr)].start;
+
+        CHECK(isha.end > isha.start);
+        CHECK(isha.end <= nextFajr);
+        CHECK(nextFajr - isha.start > 3 * 3600);                        // one seventh keeps Isha & Fajr hours apart
+        CHECK(isha.start - maghrib.start <= 90 * 60);                   // at most a seventh of a ~7 hour night
+        CHECK(maghrib.end > maghrib.start && maghrib.end <= isha.start);
+    }
+
+    // 21 June: Isha 22:24 BST (21:24 UTC), a seventh of the night after sunset, give or take a few minutes
+    PrayerTimes midsummer = PrayerCalculator::calculatePrayerTimes({2026, 6, 21}, prefs);
+    int64_t ishaStart = midsummer[index(Prayer::Isha)].start;
+    CHECK(ishaStart > utc(2026, 6, 21, 21, 15) && ishaStart < utc(2026, 6, 21, 21, 35));
+}
+
 void testEnumKeysRoundTrip() {
     CHECK_EQ(PrayerCalculator::parseCalculationMethod(PrayerCalculator::calculationMethodKey(CalculationMethod::Tehran)), CalculationMethod::Tehran);
     CHECK_EQ(PrayerCalculator::parseCalculationMethod("garbage"), CalculationMethod::MoonsightingCommittee);
@@ -324,6 +351,7 @@ int main() {
     testEquatorEquinoxSunrise();
     testHourAngleHighLatitude();
     testMaghribEndFallsBackWhenTwilightNeverEnds();
+    testHighLatitudeSummerIsha();
     testEnumKeysRoundTrip();
     testFajrShiftedDateKey();
     testCurrentPrayerIndex();

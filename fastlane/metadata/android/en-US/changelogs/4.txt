@@ -1,3 +1,5 @@
 - Fixed a crash at start on phones without Google services when location is off
 - Notification icon uses the new Waqt logo
 - Prayer card tap highlight follows the rounded corners
+- Isha and Fajr no longer collide on summer nights from 48° north or south (London, Paris and up): both are kept a seventh of the night from sunset and sunrise, and Isha always ends after it starts
+- Maghrib no longer jumps in length or runs past Fajr at high latitudes
