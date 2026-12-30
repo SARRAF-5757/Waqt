@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
+import android.os.Build
 import androidx.core.content.ContextCompat
 import io.github.sarraf5757.waqt.bridge.WaqtNativeBridge
 
@@ -25,22 +26,43 @@ object LocationHelper {
         if (!hasFine && !hasCoarse) return
 
         val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        var lastKnown = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-        if (lastKnown == null) lastKnown = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+        val existing = locationManager.allProviders
 
-        if (lastKnown != null) {
-            applyLocation(lastKnown)
-            return
-        }
+        try {
+            var lastKnown: Location? = null
+            if (existing.contains(LocationManager.GPS_PROVIDER)) {
+                lastKnown = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            }
+            if (lastKnown == null && existing.contains(LocationManager.NETWORK_PROVIDER)) {
+                lastKnown = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            }
 
-        val provider = if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-            LocationManager.GPS_PROVIDER
-        } else {
-            LocationManager.NETWORK_PROVIDER
+            if (lastKnown != null) {
+                applyLocation(lastKnown)
+                return
+            }
+
+            val provider = pickEnabledProvider(locationManager, existing)
+            if (provider == null) return   // location is off, keep the stored position
+            locationManager.getCurrentLocation(provider, null, ContextCompat.getMainExecutor(context)) { location ->
+                if (location != null) applyLocation(location)
+            }
+        } catch (e: IllegalArgumentException) {
+            // provider vanished between the check and the call; try again on the next start
+        } catch (e: SecurityException) {
+            // permission revoked while running
         }
-        locationManager.getCurrentLocation(provider, null, ContextCompat.getMainExecutor(context)) { location ->
-            if (location != null) applyLocation(location)
+    }
+
+    /** First provider that exists on this phone and is switched on: GPS, then network, then fused, or null */
+    private fun pickEnabledProvider(locationManager: LocationManager, existing: List<String>): String? {
+        val candidates = mutableListOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) candidates.add(LocationManager.FUSED_PROVIDER)
+
+        for (provider in candidates) {
+            if (existing.contains(provider) && locationManager.isProviderEnabled(provider)) return provider
         }
+        return null
     }
 
     /** Writes the coordinates to the core unless they are within a few km of the stored ones */

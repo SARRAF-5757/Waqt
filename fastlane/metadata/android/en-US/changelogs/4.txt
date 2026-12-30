@@ -1,0 +1,3 @@
+- Fixed a crash at start on phones without Google services when location is off
+- Notification icon uses the new Waqt logo
+- Prayer card tap highlight follows the rounded corners
