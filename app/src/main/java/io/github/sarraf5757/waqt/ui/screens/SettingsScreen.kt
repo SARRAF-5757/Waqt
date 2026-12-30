@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.github.sarraf5757.waqt.R
+import io.github.sarraf5757.waqt.launcher.AppIcon
 import io.github.sarraf5757.waqt.bridge.NativeModels
 import io.github.sarraf5757.waqt.ui.OptionLabel
 import io.github.sarraf5757.waqt.ui.PrayerFormat
@@ -159,13 +160,29 @@ fun SettingsScreen(viewModel: SettingsViewModel, contentPadding: PaddingValues, 
         onUpdateLegacyIcon = viewModel::updateLegacyIcon,
         // File managers disagree on font MIME types (font/ttf, application/x-font-ttf, octet-stream),
         // so show every file and let importFont() reject anything that is not a real font.
-        onPickFont = { fontLauncher.launch(arrayOf("*/*")) },
+        // Each picker is another app's screen, so hold the icon switch until the user really leaves
+        onPickFont = {
+            AppIcon.openingOtherScreen = true
+            fontLauncher.launch(arrayOf("*/*"))
+        },
         onClearFont = viewModel::clearFont,
         onDeleteAllHistory = viewModel::deleteAllHistory,
-        onExportBackup = { exportLauncher.launch("waqt_backup_" + LocalDate.now() + ".json") },
-        onRestoreBackup = { importLauncher.launch(arrayOf("application/json", "*/*")) },
-        onExportSettings = { settingsExportLauncher.launch("waqt_settings_" + LocalDate.now() + ".json") },
-        onRestoreSettings = { settingsImportLauncher.launch(arrayOf("application/json", "*/*")) },
+        onExportBackup = {
+            AppIcon.openingOtherScreen = true
+            exportLauncher.launch("waqt_backup_" + LocalDate.now() + ".json")
+        },
+        onRestoreBackup = {
+            AppIcon.openingOtherScreen = true
+            importLauncher.launch(arrayOf("application/json", "*/*"))
+        },
+        onExportSettings = {
+            AppIcon.openingOtherScreen = true
+            settingsExportLauncher.launch("waqt_settings_" + LocalDate.now() + ".json")
+        },
+        onRestoreSettings = {
+            AppIcon.openingOtherScreen = true
+            settingsImportLauncher.launch(arrayOf("application/json", "*/*"))
+        },
         onOpenAbout = onOpenAbout,
     )
 

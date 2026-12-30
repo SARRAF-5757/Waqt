@@ -48,6 +48,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.pm.PackageInfoCompat
 import io.github.sarraf5757.waqt.R
+import io.github.sarraf5757.waqt.launcher.AppIcon
 import io.github.sarraf5757.waqt.ui.components.WaqtLogo
 import io.github.sarraf5757.waqt.ui.theme.WaqtTheme
 
@@ -70,6 +71,7 @@ private fun readVersionLabel(context: Context): String {
 /** Opens a URL in the browser; silently ignores devices without one */
 private fun openUrl(context: Context, url: String) {
     try {
+        AppIcon.openingOtherScreen = true
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     } catch (e: ActivityNotFoundException) {
         // No browser installed; nothing to do

@@ -71,6 +71,7 @@ class MainActivity : ComponentActivity() {
     /** Every time the app comes to the foreground: refresh position, alarms, and today's state */
     override fun onStart() {
         super.onStart()
+        AppIcon.openingOtherScreen = false   // back in Waqt, so the next onStop is a real exit
         LocationHelper.refreshLocation(this)
         NotificationScheduler.refresh(this)
         homeViewModel.loadHomeState()
@@ -79,6 +80,7 @@ class MainActivity : ComponentActivity() {
     /** Leaving the app: switch the launcher icon if the setting changed (safe now that no screen is showing) */
     override fun onStop() {
         super.onStop()
+        if (AppIcon.openingOtherScreen) return   // a picker or settings page is opening; switch on the real exit
         val prefs = settingsViewModel.prefs.value
         if (prefs != null) {
             AppIcon.apply(this, prefs.legacyIcon)

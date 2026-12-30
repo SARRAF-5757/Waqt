@@ -15,6 +15,12 @@ object AppIcon {
     private const val LEGACY_ALIAS = "io.github.sarraf5757.waqt.LauncherLegacy"
 
     /**
+     * Set just before Waqt opens another app's screen (file picker, browser, system settings), so
+     * MainActivity.onStop skips the switch, which would close the app mid-pick. onStart clears it.
+     */
+    var openingOtherScreen = false
+
+    /**
      * Enables the alias for the chosen icon and disables the other. Call it when the app goes to
      * the background: switching while the app is open can close it on some launchers.
      */

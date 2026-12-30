@@ -67,6 +67,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.github.sarraf5757.waqt.R
+import io.github.sarraf5757.waqt.launcher.AppIcon
 import io.github.sarraf5757.waqt.bridge.NativeModels
 import io.github.sarraf5757.waqt.ui.PrayerFormat
 import io.github.sarraf5757.waqt.ui.components.CONTROL_PANEL_GAP
@@ -109,6 +110,7 @@ private fun openExactAlarmSettings(context: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
     val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + context.packageName))
     try {
+        AppIcon.openingOtherScreen = true
         context.startActivity(intent)
     } catch (e: ActivityNotFoundException) {
         // Some OEM builds lack this settings page; nothing else to do
