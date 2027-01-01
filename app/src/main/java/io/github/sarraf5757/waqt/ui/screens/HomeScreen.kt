@@ -20,6 +20,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -394,7 +395,8 @@ private fun NowCard(prayer: NativeModels.UIPrayerItem, nowSec: Long) {
 
 /**
  * One prayer card. Tapping anywhere toggles completion; the card tints and rounds off when checked.
- * Row contents, left to right: checkbox, name (+ "Now" tag), late marker (if any), time chips.
+ * Row contents, left to right: checkbox, name (+ "Now" tag), late marker (if any), time chips
+ * (the end chip drops under the start one when the card is too narrow).
  */
 @Composable
 fun PrayerRow(
@@ -430,39 +432,53 @@ fun PrayerRow(
         contentColor = contentColor,
         border = if (isCurrent) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
     ) {
+        // Unweighted children are measured first, in order: the name gets its full width, the times what's left
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Checkbox(checked = prayer.isCompleted, onCheckedChange = null)
 
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(PrayerFormat.prayerName(context, prayer.id), style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = PrayerFormat.prayerName(context, prayer.id),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    softWrap = false,   // never break a name into single letters on narrow screens
+                )
                 if (isCurrent) {
                     Text(
                         text = stringResource(R.string.now_label),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
 
-            // The late marker keeps a fixed footprint so card height never changes
+            Spacer(modifier = Modifier.weight(1f))
+
             if (prayer.isCompleted && !prayer.isOnTime) {
                 LateIndicator(onClick = onMarkOnTime)
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Start and end on one line, or the end drops under the start when the card is too narrow
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 if (showStartTime) TimePill(PrayerFormat.formatTime(context, prayer.startTime))
-                if (showStartTime && showEndTime) {
-                    Text(stringResource(R.string.prayer_time_separator), style = MaterialTheme.typography.labelLarge)
+                if (showEndTime) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (showStartTime) {
+                            Text(stringResource(R.string.prayer_time_separator), style = MaterialTheme.typography.labelLarge)
+                        }
+                        TimePill(PrayerFormat.formatTime(context, prayer.endTime))
+                    }
                 }
-                if (showEndTime) TimePill(PrayerFormat.formatTime(context, prayer.endTime))
             }
         }
     }
@@ -475,7 +491,7 @@ private fun LateIndicator(onClick: () -> Unit) {
     val tint = LocalContentColor.current
     Box(
         modifier = Modifier
-            .size(36.dp)   // touch target; the visual ring is smaller
+            .size(28.dp)   // same height as a time chip so a late card isn't taller; the visual ring is smaller
             .clip(CircleShape)
             .clickable(onClick = onClick, role = Role.Button)
             .semantics { contentDescription = description },
@@ -500,6 +516,8 @@ fun TimePill(timeText: String) {
         Text(
             text = timeText,
             style = tabular(MaterialTheme.typography.labelLarge),
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
         )
     }
@@ -535,7 +553,7 @@ private fun previewHomeState(now: Long): NativeModels.HomeState {
         dateKey = "2026-11-14",
         prayers = listOf(
             NativeModels.UIPrayerItem("Fajr", now - 30_000, now - 25_000, isCompleted = true, isOnTime = true),
-            NativeModels.UIPrayerItem("Dhuhr", now - 3_000, now + 9_000, isCompleted = false, isOnTime = false),
+            NativeModels.UIPrayerItem("Dhuhr", now - 3_000, now + 9_000, isCompleted = true, isOnTime = false),
             NativeModels.UIPrayerItem("Asr", now + 9_000, now + 18_000, isCompleted = false, isOnTime = false),
             NativeModels.UIPrayerItem("Maghrib", now + 18_000, now + 23_000, isCompleted = true, isOnTime = false),
             NativeModels.UIPrayerItem("Isha", now + 23_000, now + 45_000, isCompleted = false, isOnTime = false),
@@ -584,6 +602,31 @@ fun HomeScreenOneHandPreview() {
                 oneHandMode = true,
                 legacyLogo = false,
                 contentPadding = PaddingValues(16.dp),
+                onPreviousDay = {},
+                onNextDay = {},
+                onTogglePrayer = {},
+                onMarkAsOnTime = {},
+                onRequestExactAlarm = {},
+            )
+        }
+    }
+}
+
+/** Narrowest common phone width with a late prayer, where names used to break into letters */
+@Preview(showBackground = true, widthDp = 360, heightDp = 640)
+@Composable
+fun HomeScreenNarrowPreview() {
+    val now = 1_800_000_000L
+    WaqtTheme(themeKey = "#34C759") {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            HomeScreenContent(
+                homeState = previewHomeState(now),
+                dayOffset = 0,
+                nowSec = now,
+                needsExactAlarmPermission = false,
+                oneHandMode = false,
+                legacyLogo = false,
+                contentPadding = PaddingValues(0.dp),
                 onPreviousDay = {},
                 onNextDay = {},
                 onTogglePrayer = {},

@@ -4,3 +4,4 @@
 - From 48° north or south, Isha and Fajr stay a seventh of the night from sunset and sunrise, so Isha no longer ends before it starts in summer
 - Maghrib no longer jumps in length or runs past Fajr up north
 - Changing the app icon no longer closes the app when a file picker opens
+- Prayer names no longer break into letters on narrow screens
