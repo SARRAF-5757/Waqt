@@ -13,9 +13,9 @@ RepoType: git
 Repo: https://github.com/SARRAF-5757/Waqt.git
 
 Builds:
-  - versionName: 3.0.1
-    versionCode: 3
-    commit: 7982828e1c1df0830ca461a44e6a3185b0f4736b
+  - versionName: 3.0.2
+    versionCode: 4
+    commit: a818b04b766383de88970606d89d06ea6837c08b
     subdir: app
     gradle:
       - yes
@@ -23,5 +23,5 @@ Builds:
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9.]+$
-CurrentVersion: 3.0.1
-CurrentVersionCode: 3
+CurrentVersion: 3.0.2
+CurrentVersionCode: 4
